@@ -1,0 +1,235 @@
+{% extends "admin/_layout.html" %}
+{% block title %}Reports{% endblock %}
+{% block page_title %}Reports{% endblock %}
+{% block head %}<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Reports</h1>
+    <p id="rangeLabel">Sales performance for the period you choose, compared with the period before.</p>
+  </div>
+  <div class="header-actions">
+    <a class="btn btn-outline btn-sm" id="csvBtn" href="#"><i class="fas fa-file-export"></i> Export CSV</a>
+    <button class="btn btn-outline btn-sm" onclick="window.print()"><i class="fas fa-print"></i> Print</button>
+  </div>
+</div>
+
+<div class="range-bar" id="rangeBar">
+  <button class="card-filter" data-days="1">Today</button>
+  <button class="card-filter active" data-days="7">7 days</button>
+  <button class="card-filter" data-days="30">30 days</button>
+  <button class="card-filter" data-days="90">90 days</button>
+  <button class="card-filter" data-days="month">This month</button>
+  <span class="muted small-text" style="margin-left:6px">or</span>
+  <input type="date" id="from" aria-label="From"> <span class="muted">to</span> <input type="date" id="to" aria-label="To">
+</div>
+
+<div class="kpi-grid">
+  <div class="kpi"><div class="label">Revenue</div><div class="value" id="kRevenue">–</div><div class="sub" id="kRevenueSub"></div></div>
+  <div class="kpi"><div class="label">Orders</div><div class="value" id="kOrders">–</div><div class="sub" id="kOrdersSub"></div></div>
+  <div class="kpi"><div class="label">Average order</div><div class="value" id="kAvg">–</div><div class="sub" id="kAvgSub"></div></div>
+  <div class="kpi"><div class="label">Customers</div><div class="value" id="kCustomers">–</div><div class="sub" id="kCustomersSub"></div></div>
+</div>
+
+<div class="two-cols">
+  <div class="section-card">
+    <div class="head"><div><h3>Revenue &amp; orders</h3><p>Per day</p></div></div>
+    <div class="body"><div class="chart-box"><canvas id="dailyChart"></canvas></div></div>
+  </div>
+  <div class="section-card">
+    <div class="head"><div><h3>Sales by category</h3><p>Share of item revenue</p></div></div>
+    <div class="body"><div class="chart-box"><canvas id="catChart"></canvas></div></div>
+  </div>
+</div>
+
+<div class="two-cols" style="grid-template-columns:1fr 1fr">
+  <div class="section-card">
+    <div class="head"><div><h3>Busiest hours</h3><p>Orders by time of day (Ghana time)</p></div></div>
+    <div class="body"><div class="chart-box short"><canvas id="hourChart"></canvas></div></div>
+  </div>
+  <div class="section-card">
+    <div class="head"><div><h3>Best days of the week</h3><p>Revenue by weekday</p></div></div>
+    <div class="body"><div class="chart-box short"><canvas id="dayChart"></canvas></div></div>
+  </div>
+</div>
+
+<div class="two-cols">
+  <div class="section-card">
+    <div class="head"><div><h3>Top products</h3><p>By revenue</p></div></div>
+    <div class="table-wrapper"><table>
+      <thead><tr><th>#</th><th>Product</th><th>Sold</th><th>Revenue</th><th>Share</th></tr></thead>
+      <tbody id="products"></tbody>
+    </table></div>
+  </div>
+  <div>
+    <div class="section-card">
+      <div class="head"><div><h3>How customers pay</h3></div></div>
+      <div class="body bar-list" id="methods"></div>
+    </div>
+    <div class="section-card">
+      <div class="head"><div><h3>Delivery vs pickup</h3></div></div>
+      <div class="body bar-list" id="fulfilment"></div>
+    </div>
+  </div>
+</div>
+
+<div class="two-cols" style="grid-template-columns:1fr 1fr">
+  <div class="section-card">
+    <div class="head"><div><h3>Delivery areas</h3><p>Where your delivery orders go</p></div></div>
+    <div class="table-wrapper"><table>
+      <thead><tr><th>Area</th><th>Orders</th><th>Revenue</th><th>Fees</th></tr></thead>
+      <tbody id="areas"></tbody>
+    </table></div>
+  </div>
+  <div class="section-card">
+    <div class="head"><div><h3>Discounts &amp; cancellations</h3></div></div>
+    <div class="body">
+      <div class="toggle-line"><span>Promo discounts given</span><strong id="mDiscounts">–</strong></div>
+      <div class="toggle-line"><span>Delivery fees charged</span><strong id="mFees">–</strong></div>
+      <div class="toggle-line"><span>Items sold</span><strong id="mItems">–</strong></div>
+      <div class="toggle-line"><span>Cancelled orders</span><strong id="mCancelled">–</strong></div>
+      <div id="promos" style="margin-top:10px"></div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const { api, toast, money, esc } = window.Admin;
+  const csvBase = {{ url_for('admin_reports_csv') | tojson }};
+  const ORANGE = '#FF6B2C';
+  const PALETTE = ['#FF6B2C', '#F9A826', '#1A1A1A', '#42A5F5', '#66BB6A', '#AB47BC', '#EF5350', '#26A69A', '#8D6E63', '#78909C'];
+  const METHOD = { momo: 'Mobile Money', card: 'Card', cash: 'Cash' };
+  const charts = {};
+  const iso = d => d.toISOString().slice(0, 10);
+  const fmtDay = s => new Date(s + 'T00:00:00Z').toLocaleDateString('en-GH', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+
+  function setRange(days) {
+    const to = new Date(), from = new Date();
+    if (days === 'month') from.setUTCDate(1); else from.setUTCDate(from.getUTCDate() - (Number(days) - 1));
+    document.getElementById('from').value = iso(from); document.getElementById('to').value = iso(to);
+  }
+
+  function change(cur, prev, isMoney) {
+    if (!prev) return cur ? '<span class="muted">No sales in the previous period</span>' : '<span class="muted">No sales yet</span>';
+    const pct = ((cur - prev) / prev) * 100;
+    const cls = pct >= 0 ? 'up' : 'down';
+    return `<span class="${cls}"><i class="fas fa-arrow-${pct >= 0 ? 'up' : 'down'}"></i> ${Math.abs(pct).toFixed(1)}%</span> vs ${isMoney ? money(prev) : prev} before`;
+  }
+
+  function chart(id, config) {
+    if (typeof Chart === 'undefined') return;
+    if (charts[id]) charts[id].destroy();
+    Chart.defaults.font.family = 'Inter';
+    charts[id] = new Chart(document.getElementById(id), config);
+  }
+  const moneyTick = v => v >= 1000 ? 'GH₵' + (v / 1000).toFixed(1) + 'k' : 'GH₵' + v;
+  const tooltip = { backgroundColor: '#1A1A1A', padding: 10, cornerRadius: 8 };
+
+  function bars(el, entries, total) {
+    document.getElementById(el).innerHTML = entries.map(([label, orders, revenue]) => {
+      const pct = total ? (revenue / total) * 100 : 0;
+      return `<div class="row"><span><strong>${esc(label)}</strong> <span class="muted small-text">${orders} order${orders !== 1 ? 's' : ''}</span></span>
+        <span>${money(revenue)} <span class="muted small-text">${pct.toFixed(0)}%</span></span>
+        <div class="bar"><span style="width:${pct}%"></span></div></div>`;
+    }).join('');
+  }
+
+  async function load() {
+    const from = document.getElementById('from').value, to = document.getElementById('to').value;
+    const qs = `from=${from}&to=${to}`;
+    document.getElementById('csvBtn').href = `${csvBase}?${qs}`;
+    const r = await api(`/admin/api/reports?${qs}`);
+    const s = r.summary;
+    document.getElementById('rangeLabel').textContent = `${fmtDay(r.range.from)} – ${fmtDay(r.range.to)} (${r.range.days} day${r.range.days !== 1 ? 's' : ''}), compared with the ${r.range.days} days before.`;
+
+    document.getElementById('kRevenue').textContent = money(s.revenue);
+    document.getElementById('kRevenueSub').innerHTML = change(s.revenue, s.prevRevenue, true);
+    document.getElementById('kOrders').textContent = s.orders;
+    document.getElementById('kOrdersSub').innerHTML = change(s.orders, s.prevOrders, false);
+    document.getElementById('kAvg').textContent = money(s.avgOrder);
+    const prevAvg = s.prevOrders ? s.prevRevenue / s.prevOrders : 0;
+    document.getElementById('kAvgSub').innerHTML = change(s.avgOrder, prevAvg, true);
+    document.getElementById('kCustomers').textContent = s.customers;
+    document.getElementById('kCustomersSub').textContent = s.customers ? `${s.customers - s.returningCustomers} new · ${s.returningCustomers} returning` : 'No customers yet';
+
+    const daily = r.daily;
+    chart('dailyChart', {
+      data: { labels: daily.map(d => fmtDay(d.date)), datasets: [
+        { type: 'bar', label: 'Revenue', data: daily.map(d => d.revenue), backgroundColor: 'rgba(255,107,44,.75)', borderRadius: 6, yAxisID: 'y', order: 2 },
+        { type: 'line', label: 'Orders', data: daily.map(d => d.orders), borderColor: '#1A1A1A', backgroundColor: '#1A1A1A', tension: .35, pointRadius: daily.length > 40 ? 0 : 3, yAxisID: 'y1', order: 1 },
+      ] },
+      options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+        plugins: { legend: { position: 'bottom', labels: { boxWidth: 12 } }, tooltip: { ...tooltip, callbacks: { label: c => c.dataset.label === 'Revenue' ? ' Revenue ' + money(c.parsed.y) : ` ${c.parsed.y} orders` } } },
+        scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 12, color: '#999' } },
+          y: { beginAtZero: true, ticks: { callback: moneyTick, color: '#999' }, grid: { color: 'rgba(0,0,0,.04)' } },
+          y1: { beginAtZero: true, position: 'right', grid: { display: false }, ticks: { precision: 0, color: '#999' } } } },
+    });
+
+    chart('catChart', {
+      type: 'doughnut',
+      data: { labels: r.categories.map(c => c.name), datasets: [{ data: r.categories.map(c => c.revenue), backgroundColor: PALETTE, borderWidth: 2, borderColor: '#fff' }] },
+      options: { responsive: true, maintainAspectRatio: false, cutout: '62%',
+        plugins: { legend: { position: 'bottom', labels: { boxWidth: 12 } }, tooltip: { ...tooltip, callbacks: { label: c => ` ${c.label}: ${money(c.parsed)}` } } } },
+    });
+
+    const peak = Math.max(...r.hours);
+    chart('hourChart', {
+      type: 'bar',
+      data: { labels: r.hours.map((_, h) => `${String(h).padStart(2, '0')}:00`), datasets: [{ label: 'Orders', data: r.hours,
+        backgroundColor: r.hours.map(v => v === peak && v > 0 ? ORANGE : 'rgba(26,26,26,.18)'), borderRadius: 4 }] },
+      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip },
+        scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 12, color: '#999' } }, y: { beginAtZero: true, ticks: { precision: 0, color: '#999' }, grid: { color: 'rgba(0,0,0,.04)' } } } },
+    });
+
+    const topDay = Math.max(...r.weekdays);
+    chart('dayChart', {
+      type: 'bar',
+      data: { labels: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], datasets: [{ label: 'Revenue', data: r.weekdays,
+        backgroundColor: r.weekdays.map(v => v === topDay && v > 0 ? ORANGE : 'rgba(26,26,26,.18)'), borderRadius: 6 }] },
+      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { ...tooltip, callbacks: { label: c => ' ' + money(c.parsed.y) } } },
+        scales: { x: { grid: { display: false }, ticks: { color: '#999' } }, y: { beginAtZero: true, ticks: { callback: moneyTick, color: '#999' }, grid: { color: 'rgba(0,0,0,.04)' } } } },
+    });
+
+    const itemRevenue = r.products.reduce((a, p) => a + p.revenue, 0);
+    document.getElementById('products').innerHTML = r.products.length ? r.products.slice(0, 12).map((p, i) => `
+      <tr><td class="muted">${i + 1}</td>
+        <td><div class="customer-cell"><img src="${esc(p.image)}" alt="" style="width:36px;height:36px;border-radius:8px;object-fit:cover" onerror="this.style.visibility='hidden'"><strong>${esc(p.name)}</strong></div></td>
+        <td>${p.qty}</td><td class="amount-cell">${money(p.revenue)}</td>
+        <td style="min-width:110px"><div class="bar-list"><div class="bar"><span style="width:${itemRevenue ? (p.revenue / itemRevenue) * 100 : 0}%"></span></div></div></td></tr>`).join('')
+      : '<tr><td colspan="5" class="muted">No sales in this period.</td></tr>';
+
+    bars('methods', Object.entries(r.methods).map(([k, v]) => [METHOD[k], v.orders, v.revenue]), s.revenue);
+    bars('fulfilment', [['Delivery', r.fulfilment.delivery.orders, r.fulfilment.delivery.revenue], ['Pickup', r.fulfilment.pickup.orders, r.fulfilment.pickup.revenue]], s.revenue);
+
+    document.getElementById('areas').innerHTML = r.areas.length ? r.areas.map(a => `
+      <tr><td><strong>${esc(a.name)}</strong></td><td>${a.orders}</td><td class="amount-cell">${money(a.revenue)}</td><td>${money(a.fees)}</td></tr>`).join('')
+      : '<tr><td colspan="4" class="muted">No delivery orders in this period.</td></tr>';
+
+    document.getElementById('mDiscounts').textContent = money(s.discounts);
+    document.getElementById('mFees').textContent = money(s.deliveryFees);
+    document.getElementById('mItems').textContent = s.itemsSold;
+    document.getElementById('mCancelled').textContent = `${s.cancelled} (${money(s.cancelledValue)})`;
+    document.getElementById('promos').innerHTML = r.promos.length
+      ? '<p class="small-text muted" style="margin-bottom:6px">Promo codes used</p>' + r.promos.map(p => `<span class="pill" style="margin:0 6px 6px 0">${esc(p.code)} · ${p.uses}× · −${money(p.discount)}</span>`).join('')
+      : '<p class="small-text muted">No promo codes used in this period.</p>';
+  }
+
+  document.getElementById('rangeBar').addEventListener('click', e => {
+    const b = e.target.closest('[data-days]'); if (!b) return;
+    document.querySelectorAll('#rangeBar [data-days]').forEach(x => x.classList.toggle('active', x === b));
+    setRange(b.dataset.days); load().catch(err => toast(err.message));
+  });
+  ['from', 'to'].forEach(id => document.getElementById(id).addEventListener('change', () => {
+    document.querySelectorAll('#rangeBar [data-days]').forEach(x => x.classList.remove('active'));
+    load().catch(err => toast(err.message));
+  }));
+
+  setRange(7);
+  load().catch(e => toast(e.message));
+})();
+</script>
+{% endblock %}

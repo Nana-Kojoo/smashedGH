@@ -1,0 +1,417 @@
+{% extends "admin/_layout.html" %}
+{% block title %}Orders{% endblock %}
+{% block page_title %}Order Management{% endblock %}
+
+{% block topbar_extra %}
+<button class="topbar-icon-btn" id="refreshBtn" aria-label="Refresh" title="Refresh"><i class="fas fa-sync-alt"></i></button>
+{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Orders</h1>
+    <p>Manage, track and update all customer orders</p>
+  </div>
+  <div class="header-actions">
+    <a class="btn btn-outline btn-sm" href="{{ url_for('admin_orders_csv') }}"><i class="fas fa-file-export"></i> Export CSV</a>
+    <a class="btn btn-primary btn-sm" href="{{ url_for('menu_page') }}" target="_blank" rel="noopener" title="Opens the shop so you can enter a phone order"><i class="fas fa-plus"></i> New Order</a>
+  </div>
+</div>
+
+<div class="summary-grid" id="summaryGrid">
+  <div class="summary-card active" data-status="all">
+    <div class="summary-icon orange"><i class="fas fa-shopping-bag"></i></div>
+    <div class="summary-info"><div class="value" id="sumAll">0</div><div class="label">All Orders</div></div>
+  </div>
+  <div class="summary-card" data-status="received">
+    <div class="summary-icon blue"><i class="fas fa-inbox"></i></div>
+    <div class="summary-info"><div class="value" id="sumReceived">0</div><div class="label">New / Received</div></div>
+  </div>
+  <div class="summary-card" data-status="preparing">
+    <div class="summary-icon" style="background:#FFF8E1;color:#F57C00;"><i class="fas fa-fire"></i></div>
+    <div class="summary-info"><div class="value" id="sumPreparing">0</div><div class="label">Preparing</div></div>
+  </div>
+  <div class="summary-card" data-status="completed">
+    <div class="summary-icon green"><i class="fas fa-check-circle"></i></div>
+    <div class="summary-info"><div class="value" id="sumCompleted">0</div><div class="label">Completed</div></div>
+  </div>
+</div>
+
+<div class="filter-bar">
+  <div class="search-box">
+    <i class="fas fa-search"></i>
+    <input type="text" id="orderSearch" placeholder="Search by order ref, customer name, or phone...">
+  </div>
+  <div class="filter-divider"></div>
+  <select class="filter-select" id="paymentFilter" aria-label="Payment filter">
+    <option value="all">All Payments</option>
+    <option value="paid">Paid</option>
+    <option value="unpaid">Cash due</option>
+    <option value="pending">Awaiting online payment</option>
+    <option value="failed">Failed</option>
+  </select>
+  <select class="filter-select" id="fulfilmentFilter" aria-label="Fulfilment filter">
+    <option value="all">All Fulfilment</option>
+    <option value="delivery">Delivery</option>
+    <option value="pickup">Pickup</option>
+  </select>
+  <button class="btn btn-outline btn-sm" id="clearFiltersBtn" style="display:none;"><i class="fas fa-times"></i> Clear</button>
+</div>
+
+<div class="status-tabs" id="statusTabs">
+  <button class="status-tab active" data-status="all">All <span class="tab-count" data-count="all">0</span></button>
+  {% for key, label in statuses.items() %}
+  <button class="status-tab" data-status="{{ key }}">{{ 'Received' if key == 'received' else ('Ready' if key == 'ready' else label) }} <span class="tab-count" data-count="{{ key }}">0</span></button>
+  {% endfor %}
+</div>
+
+<div class="table-card">
+  <div class="table-wrapper">
+    <table class="stack">
+      <thead>
+        <tr><th>Order Ref</th><th>Customer</th><th>Items</th><th>Total</th><th>Payment</th><th>Fulfilment</th><th>Status</th><th>Date</th><th>Actions</th></tr>
+      </thead>
+      <tbody id="ordersTableBody">
+        <tr><td colspan="9" style="color:#999;">Loading orders…</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="pagination">
+    <div class="pagination-info" id="paginationInfo"></div>
+    <div class="pagination-controls" id="paginationControls"></div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="orderModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-header">
+      <h2 id="modalTitle">Order Details</h2>
+      <button class="modal-close" id="modalCloseBtn" aria-label="Close"><i class="fas fa-times"></i></button>
+    </div>
+    <div class="modal-body" id="modalBody"></div>
+    <div class="modal-footer" id="modalFooter"></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const { api, toast, money, esc, initials, fmtDate, onNewOrder } = window.Admin;
+  const STATUSES = {{ statuses | tojson }};
+  const PAYMENT_LABELS = {{ payment_statuses | tojson }};
+  const STATUS_CLASS = { received: 'status-received', confirmed: 'status-confirmed', preparing: 'status-preparing', ready: 'status-ready', out_for_delivery: 'status-out-for-delivery', completed: 'status-completed', cancelled: 'status-cancelled' };
+  const PAY_CLASS = { paid: 'status-paid', pending: 'status-pending', unpaid: 'status-pending', failed: 'status-failed' };
+  const receiptBase = {{ url_for('receipt_page', reference='REF') | tojson }};
+  const PAGE_SIZE = 12;
+
+  let orders = [];
+  let filtered = [];
+  let page = 1;
+  let activeId = null;
+  const params = new URLSearchParams(location.search);
+  let statusFilter = STATUSES[params.get('status')] ? params.get('status') : 'all';
+
+  const $ = id => document.getElementById(id);
+  const search = $('orderSearch');
+  search.value = params.get('q') || '';
+
+  const awaitingPayment = o => o.paymentMethod !== 'cash' && o.paymentStatus !== 'paid';
+  const payLabel = o => o.paymentMethod === 'cash' && o.paymentStatus === 'unpaid' ? 'Cash due' : (o.paymentStatus === 'paid' ? 'Paid' : PAYMENT_LABELS[o.paymentStatus] || o.paymentStatus);
+  const badge = (cls, label) => `<span class="status-badge ${cls}">${esc(label)}</span>`;
+
+  async function load(keepPage) {
+    try {
+      const data = await api('/admin/api/orders');
+      orders = data.orders;
+      apply(keepPage);
+      if (activeId !== null && $('orderModal').classList.contains('show')) {
+        const note = $('adminNoteInput');
+        if (!note || (!note.value && document.activeElement !== note)) openModal(activeId);
+      }
+    } catch (e) { if (e.message !== 'Signed out') toast(e.message); }
+  }
+
+  function apply(keepPage) {
+    const q = search.value.trim().toLowerCase();
+    const pay = $('paymentFilter').value;
+    const ful = $('fulfilmentFilter').value;
+    const base = orders.filter(o =>
+      (!q || [o.reference, o.customerName, o.phone, o.email].some(v => String(v || '').toLowerCase().includes(q))) &&
+      (pay === 'all' || o.paymentStatus === pay) &&
+      (ful === 'all' || o.fulfilment === ful));
+
+    // counts reflect search/payment/fulfilment filters, across all statuses
+    document.querySelectorAll('[data-count]').forEach(el => {
+      const k = el.dataset.count;
+      el.textContent = k === 'all' ? base.length : base.filter(o => o.status === k).length;
+    });
+    $('sumAll').textContent = orders.length;
+    $('sumReceived').textContent = orders.filter(o => o.status === 'received').length;
+    $('sumPreparing').textContent = orders.filter(o => o.status === 'preparing').length;
+    $('sumCompleted').textContent = orders.filter(o => o.status === 'completed').length;
+
+    filtered = statusFilter === 'all' ? base : base.filter(o => o.status === statusFilter);
+    document.querySelectorAll('.status-tab').forEach(t => t.classList.toggle('active', t.dataset.status === statusFilter));
+    document.querySelectorAll('.summary-card').forEach(c => c.classList.toggle('active', c.dataset.status === statusFilter));
+    $('clearFiltersBtn').style.display = (q || pay !== 'all' || ful !== 'all' || statusFilter !== 'all') ? '' : 'none';
+
+    const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+    if (!keepPage) page = 1;
+    page = Math.min(page, pages);
+    renderTable();
+    renderPagination(pages);
+  }
+
+  function renderTable() {
+    const rows = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+    if (!rows.length) {
+      $('ordersTableBody').innerHTML = `<tr><td colspan="9"><div class="empty-state"><i class="fas fa-receipt"></i><h3>No orders found</h3><p>${orders.length ? 'Try adjusting your filters or search.' : 'Orders appear here as soon as customers place them.'}</p></div></td></tr>`;
+      return;
+    }
+    $('ordersTableBody').innerHTML = rows.map(o => {
+      const count = o.items.reduce((s, i) => s + i.quantity, 0);
+      const preview = o.items.slice(0, 2).map(i => i.name).join(', ') + (o.items.length > 2 ? ` +${o.items.length - 2} more` : '');
+      const open = !['completed', 'cancelled'].includes(o.status);
+      return `
+        <tr data-id="${o.number}">
+          <td data-label="Order"><span class="order-ref">${esc(o.reference)}</span></td>
+          <td data-label="Customer"><div class="customer-cell"><div class="customer-avatar">${esc(initials(o.customerName))}</div>
+            <div class="customer-info"><div class="name">${esc(o.customerName)}</div><div class="phone">${esc(o.phone)}</div></div></div></td>
+          <td class="items-cell" data-label="Items"><span class="item-count">${count} item${count !== 1 ? 's' : ''}</span><span class="preview" title="${esc(preview)}">${esc(preview)}</span></td>
+          <td class="amount-cell" data-label="Total">${money(o.total)}</td>
+          <td data-label="Payment">${badge(PAY_CLASS[o.paymentStatus] || 'status-pending', payLabel(o))}</td>
+          <td data-label="Fulfilment"><span class="fulfilment-badge"><i class="fas ${o.fulfilment === 'delivery' ? 'fa-motorcycle' : 'fa-store'}"></i> ${o.fulfilment === 'delivery' ? 'Delivery' : 'Pickup'}</span></td>
+          <td data-label="Status">${badge(STATUS_CLASS[o.status], o.statusLabel)}</td>
+          <td data-label="Date" style="font-size:0.8rem;color:#6B6B6B;">${fmtDate(o.createdAt)}</td>
+          <td data-label="Actions"><div class="actions-cell">
+            <button class="icon-btn" data-action="view" data-id="${o.number}" title="View details"><i class="fas fa-eye"></i></button>
+            ${open ? `<button class="icon-btn" data-action="view" data-id="${o.number}" title="Update status"><i class="fas fa-pen"></i></button>
+                      <button class="icon-btn danger" data-action="cancel" data-id="${o.number}" title="Cancel order"><i class="fas fa-times"></i></button>` : ''}
+          </div></td>
+        </tr>`;
+    }).join('');
+  }
+
+  function renderPagination(pages) {
+    const start = filtered.length ? (page - 1) * PAGE_SIZE + 1 : 0;
+    const end = Math.min(page * PAGE_SIZE, filtered.length);
+    $('paginationInfo').textContent = `Showing ${start}–${end} of ${filtered.length} order${filtered.length !== 1 ? 's' : ''}`;
+    let html = `<button class="page-btn" data-page="${page - 1}" ${page === 1 ? 'disabled' : ''}><i class="fas fa-chevron-left"></i></button>`;
+    for (let i = 1; i <= pages; i++) {
+      if (i === 1 || i === pages || Math.abs(i - page) <= 1) html += `<button class="page-btn ${i === page ? 'active' : ''}" data-page="${i}">${i}</button>`;
+      else if (Math.abs(i - page) === 2) html += `<span style="color:#999;padding:0 4px;">…</span>`;
+    }
+    html += `<button class="page-btn" data-page="${page + 1}" ${page === pages ? 'disabled' : ''}><i class="fas fa-chevron-right"></i></button>`;
+    $('paginationControls').innerHTML = html;
+  }
+
+  // ---------- modal ----------
+  function statusTime(o, key) {
+    if (key === 'received') return o.createdAt;
+    const label = STATUSES[key];
+    const ev = [...(o.events || [])].reverse().find(e => e.text === `Status → ${label}`);
+    return ev ? ev.at : null;
+  }
+
+  function openModal(id) {
+    const o = orders.find(x => x.number === id);
+    if (!o) return;
+    activeId = id;
+    $('modalTitle').textContent = `Order #${o.number} · ${o.reference}`;
+
+    const flow = o.fulfilment === 'delivery'
+      ? ['received', 'confirmed', 'preparing', 'ready', 'out_for_delivery', 'completed']
+      : ['received', 'confirmed', 'preparing', 'ready', 'completed'];
+    const cur = o.status === 'cancelled' ? -1 : flow.indexOf(o.status);
+    const timeline = flow.map((s, i) => {
+      const cls = o.status === 'cancelled' ? 'cancelled' : i < cur ? 'done' : i === cur ? 'current' : '';
+      const t = statusTime(o, s);
+      const label = s === 'completed' ? (o.fulfilment === 'delivery' ? 'Delivered' : 'Picked up') : s === 'ready' ? (o.fulfilment === 'delivery' ? 'Ready for rider' : 'Ready for pickup') : STATUSES[s];
+      return `<div class="timeline-item ${cls}"><div class="timeline-dot"></div><div class="timeline-content">
+        <div class="label">${esc(label)}</div>
+        <div class="time">${i <= cur ? (t ? fmtDate(t) : 'Done') : i === cur + 1 && o.status !== 'cancelled' ? 'Next' : 'Pending'}</div></div></div>`;
+    }).join('');
+
+    const history = (o.events || []).filter(e => !e.text.startsWith('Status →'));
+    const count = o.items.reduce((s, i) => s + i.quantity, 0);
+
+    $('modalBody').innerHTML = `
+      ${awaitingPayment(o) && o.status !== 'cancelled' ? `<div style="background:#FFF6E0;color:#8A5A00;border-radius:10px;padding:12px 14px;font-size:.85rem;margin-bottom:16px;font-weight:600;">
+        <i class="fas fa-clock"></i> Online payment not confirmed yet (${esc(PAYMENT_LABELS[o.paymentStatus] || o.paymentStatus)}). Don't start cooking until it's paid.</div>` : ''}
+      <div class="detail-section"><div class="detail-grid">
+        <div class="detail-item"><div class="label">Order Reference</div><div class="value" style="font-family:'Courier New',monospace;">${esc(o.reference)}</div></div>
+        <div class="detail-item"><div class="label">Date & Time</div><div class="value">${fmtDate(o.createdAt)}</div></div>
+        <div class="detail-item"><div class="label">Status</div><div class="value">${badge(STATUS_CLASS[o.status], o.statusLabel)}</div></div>
+        <div class="detail-item"><div class="label">Fulfilment</div><div class="value" style="display:flex;align-items:center;gap:6px;">
+          <i class="fas ${o.fulfilment === 'delivery' ? 'fa-motorcycle' : 'fa-store'}" style="color:var(--orange);"></i> ${o.fulfilment === 'delivery' ? 'Delivery' : 'Pickup'}</div></div>
+      </div></div>
+
+      <div class="detail-section"><h4>Customer</h4><div class="detail-grid">
+        <div class="detail-item"><div class="label">Name</div><div class="value">${esc(o.customerName)}</div></div>
+        <div class="detail-item"><div class="label">Phone</div><div class="value"><a href="tel:${esc(o.phone)}" style="color:inherit;">${esc(o.phone)}</a></div></div>
+        <div class="detail-item"><div class="label">Email</div><div class="value" style="font-weight:500;">${esc(o.email || 'Not given')}</div></div>
+        <div class="detail-item"><div class="label">Payment</div><div class="value">${badge(PAY_CLASS[o.paymentStatus] || 'status-pending', payLabel(o))}
+          <span style="font-size:0.8rem;color:#6B6B6B;margin-left:6px;">${esc(o.paymentMethodLabel)}</span></div></div>
+      </div></div>
+
+      <div class="detail-section">
+        <h4>${o.fulfilment === 'delivery' ? 'Delivery Address' : 'Pickup Information'}</h4>
+        <div style="background:var(--light-grey);border-radius:10px;padding:12px 14px;font-size:0.85rem;">
+          ${o.fulfilment === 'delivery'
+            ? `<div style="margin-bottom:4px;"><strong>${esc(o.address)}</strong></div>
+               <div style="color:#6B6B6B;">${esc(o.area)}${o.landmark ? ' • ' + esc(o.landmark) : ''}</div>
+               ${o.instructions ? `<div style="margin-top:6px;color:#6B6B6B;font-style:italic;">"${esc(o.instructions)}"</div>` : ''}`
+            : `<div><strong>Smashed GH Kitchen</strong></div><div style="color:#6B6B6B;">Customer collects. Check the order reference.</div>`}
+        </div>
+      </div>
+
+      <div class="detail-section">
+        <h4>Items Ordered (${count} item${count !== 1 ? 's' : ''})</h4>
+        <div class="order-items-list">${o.items.map(i => `
+          <div class="order-item">
+            <img src="${esc(i.image || '')}" alt="" class="order-item-img" loading="lazy">
+            <div class="order-item-info"><div class="name">${esc(i.name)}</div><div class="qty">Qty: ${i.quantity} × ${money(i.price)}</div></div>
+            <div class="order-item-price">${money(i.price * i.quantity)}</div>
+          </div>`).join('')}</div>
+        <div class="order-totals">
+          <div class="total-row"><span>Subtotal</span><span>${money(o.subtotal)}</span></div>
+          ${o.fulfilment === 'delivery' ? `<div class="total-row"><span>Delivery Fee</span><span>${o.deliveryFee === 0 ? 'FREE' : money(o.deliveryFee)}</span></div>` : ''}
+          ${o.discount > 0 ? `<div class="total-row discount"><span>Discount${o.promoCode ? ' (' + esc(o.promoCode) + ')' : ''}</span><span>−${money(o.discount)}</span></div>` : ''}
+          <div class="total-row grand"><span>Total</span><span class="amount">${money(o.total)}</span></div>
+        </div>
+      </div>
+
+      <div class="detail-section">
+        <h4>Order Status History</h4>
+        <div class="timeline">${timeline}</div>
+        ${o.status === 'cancelled' ? `<div style="margin-top:10px;color:#C62828;font-weight:700;font-size:.85rem;"><i class="fas fa-ban"></i> Cancelled ${statusTime(o, 'cancelled') ? fmtDate(statusTime(o, 'cancelled')) : ''}</div>` : ''}
+        ${history.length ? `<div style="margin-top:12px;font-size:0.8rem;color:#6B6B6B;"><strong>Notes &amp; activity:</strong>
+          <ul style="margin:4px 0 0 16px;padding:0;">${history.map(e => `<li>${e.kind === 'note' ? '<strong>Note:</strong> ' : ''}${esc(e.text)} <span style="color:#aaa">· ${fmtDate(e.at)}</span></li>`).join('')}</ul></div>` : ''}
+      </div>
+
+      <div class="detail-section">
+        <h4>Add Internal Note</h4>
+        <div class="note-input-group">
+          <input type="text" id="adminNoteInput" maxlength="500" placeholder="Type a note about this order (customers can't see it)...">
+          <button class="btn btn-primary btn-sm" id="addNoteBtn"><i class="fas fa-plus"></i> Add</button>
+        </div>
+      </div>`;
+
+    // Footer: next step buttons depend on the status
+    const btn = (action, label, primary, icon, disabled) =>
+      `<button class="btn ${primary ? 'btn-primary' : 'btn-outline'}" data-action="${action}" ${disabled ? 'disabled title="Wait for payment first"' : ''}>${icon ? `<i class="fas ${icon}"></i> ` : ''}${label}</button>`;
+    const unpaid = awaitingPayment(o);
+    let f = '';
+    switch (o.status) {
+      case 'received':
+        f += btn('cancelled', 'Reject') + btn('confirmed', 'Accept Order', true, 'fa-check', unpaid); break;
+      case 'confirmed':
+        f += btn('cancelled', 'Cancel') + btn('preparing', 'Start Preparing', true, 'fa-fire', unpaid); break;
+      case 'preparing':
+        f += btn('cancelled', 'Cancel') + btn('ready', 'Mark as Ready', true, 'fa-check-circle'); break;
+      case 'ready':
+        f += btn('cancelled', 'Cancel') + (o.fulfilment === 'delivery'
+          ? btn('out_for_delivery', 'Out for Delivery', true, 'fa-motorcycle')
+          : btn('completed', 'Mark as Picked Up', true, 'fa-check')); break;
+      case 'out_for_delivery':
+        f += btn('completed', 'Mark as Delivered', true, 'fa-check'); break;
+    }
+    if (o.paymentMethod === 'cash' && o.paymentStatus === 'unpaid' && o.status !== 'cancelled') f = btn('cash', 'Cash collected', false, 'fa-money-bill-wave') + f;
+    f += btn('print', 'Receipt', false, 'fa-print');
+    if (['completed', 'cancelled'].includes(o.status)) f += btn('close', 'Close', true);
+    $('modalFooter').innerHTML = f;
+
+    $('orderModal').classList.add('show');
+    document.body.style.overflow = 'hidden';
+  }
+
+  function closeModal() {
+    $('orderModal').classList.remove('show');
+    document.body.style.overflow = '';
+    activeId = null;
+  }
+
+  async function update(id, body, message) {
+    try {
+      const { order } = await api(`/admin/api/orders/${id}`, { method: 'PATCH', body });
+      const i = orders.findIndex(o => o.number === id);
+      if (i >= 0) orders[i] = order;
+      apply(true);
+      if (activeId === id) openModal(id);
+      if (message) toast(message);
+      window.Admin.pulse();
+    } catch (e) { toast(e.message); }
+  }
+
+  function setStatus(id, status) {
+    const o = orders.find(x => x.number === id);
+    if (status === 'cancelled' && !confirm(`Cancel order ${o.reference} for ${o.customerName}?${o.paymentStatus === 'paid' && o.paymentMethod !== 'cash' ? '\n\nThis order was paid online. Remember to refund it in your Paystack dashboard.' : ''}`)) return;
+    update(id, { status }, `Order #${id} → ${STATUSES[status]}`);
+  }
+
+  // ---------- events ----------
+  $('ordersTableBody').addEventListener('click', e => {
+    const b = e.target.closest('[data-action]');
+    if (b) {
+      const id = Number(b.dataset.id);
+      if (b.dataset.action === 'cancel') setStatus(id, 'cancelled'); else openModal(id);
+      return;
+    }
+    const row = e.target.closest('tr[data-id]');
+    if (row) openModal(Number(row.dataset.id));
+  });
+
+  $('modalFooter').addEventListener('click', e => {
+    const b = e.target.closest('[data-action]');
+    if (!b || b.disabled) return;
+    const a = b.dataset.action;
+    const o = orders.find(x => x.number === activeId);
+    if (a === 'close') return closeModal();
+    if (a === 'print') return window.open(receiptBase.replace('REF', encodeURIComponent(o.reference)), '_blank');
+    if (a === 'cash') return update(activeId, { cashCollected: true }, 'Cash payment recorded');
+    setStatus(activeId, a);
+  });
+
+  $('modalBody').addEventListener('click', e => {
+    if (!e.target.closest('#addNoteBtn')) return;
+    const input = $('adminNoteInput');
+    const note = input.value.trim();
+    if (!note) return input.focus();
+    input.value = '';
+    update(activeId, { note }, 'Note added');
+  });
+  $('modalBody').addEventListener('keydown', e => { if (e.target.id === 'adminNoteInput' && e.key === 'Enter') $('addNoteBtn').click(); });
+
+  $('modalCloseBtn').addEventListener('click', closeModal);
+  $('orderModal').addEventListener('click', e => { if (e.target.id === 'orderModal') closeModal(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && activeId !== null) closeModal(); });
+
+  $('paginationControls').addEventListener('click', e => {
+    const b = e.target.closest('[data-page]');
+    if (!b || b.disabled) return;
+    page = Number(b.dataset.page);
+    apply(true);
+  });
+
+  document.querySelectorAll('.status-tab, .summary-card').forEach(t => t.addEventListener('click', () => { statusFilter = t.dataset.status; apply(); }));
+  search.addEventListener('input', () => apply());
+  $('paymentFilter').addEventListener('change', () => apply());
+  $('fulfilmentFilter').addEventListener('change', () => apply());
+  $('clearFiltersBtn').addEventListener('click', () => {
+    search.value = ''; $('paymentFilter').value = 'all'; $('fulfilmentFilter').value = 'all'; statusFilter = 'all';
+    history.replaceState(null, '', location.pathname);
+    apply();
+  });
+  $('refreshBtn').addEventListener('click', () => { load(true); toast('Orders refreshed'); });
+
+  onNewOrder(() => load(true));
+  setInterval(() => load(true), 30000);
+  load().then(() => {
+    // Opening from the dashboard with an exact reference: show it straight away
+    const exact = orders.find(o => o.reference === (params.get('q') || '').toUpperCase());
+    if (exact) openModal(exact.number);
+  });
+})();
+</script>
+{% endblock %}

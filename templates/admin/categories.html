@@ -1,0 +1,107 @@
+{% extends "admin/_layout.html" %}
+{% block title %}Categories{% endblock %}
+{% block page_title %}Categories{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Categories</h1>
+    <p>How your menu is grouped. The order here is the order customers see on the website.</p>
+  </div>
+  <div class="header-actions">
+    <button class="btn btn-primary btn-sm" id="addBtn"><i class="fas fa-plus"></i> Add Category</button>
+  </div>
+</div>
+
+<div class="table-card">
+  <div class="table-wrapper">
+    <table>
+      <thead><tr><th style="width:90px">Order</th><th>Category</th><th>Products</th><th>Visible on site</th><th>Actions</th></tr></thead>
+      <tbody id="catBody"><tr><td colspan="5" class="muted">Loading…</td></tr></tbody>
+    </table>
+  </div>
+  <div class="pagination"><div class="pagination-info">Hiding a category hides all of its products from the website without deleting anything.</div></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const { api, toast, esc, dialog } = window.Admin;
+  const ICONS = {{ icons | tojson }};
+  const body = document.getElementById('catBody');
+  const productsUrl = {{ url_for('admin_products') | tojson }};
+  let cats = [];
+
+  function render() {
+    body.innerHTML = cats.length ? cats.map((c, i) => `
+      <tr>
+        <td><div class="actions-cell">
+          <button class="icon-btn" data-move="-1" data-key="${esc(c.key)}" title="Move up" ${i === 0 ? 'disabled' : ''}><i class="fas fa-arrow-up"></i></button>
+          <button class="icon-btn" data-move="1" data-key="${esc(c.key)}" title="Move down" ${i === cats.length - 1 ? 'disabled' : ''}><i class="fas fa-arrow-down"></i></button>
+        </div></td>
+        <td><div class="customer-cell"><div class="cat-icon"><i class="fas ${esc(c.icon)}"></i></div>
+          <div class="customer-info"><div class="name">${esc(c.label)}</div><div class="phone">${esc(c.blurb || 'No description')}</div></div></div></td>
+        <td><a href="${productsUrl}" style="color:inherit;text-decoration:none"><strong>${c.products}</strong> <span class="muted small-text">(${c.liveProducts || 0} on sale)</span></a></td>
+        <td><label class="switch"><input type="checkbox" data-active="${esc(c.key)}" ${c.active ? 'checked' : ''}><span></span></label></td>
+        <td><div class="actions-cell">
+          <button class="icon-btn" data-edit="${esc(c.key)}" title="Edit"><i class="fas fa-pen"></i></button>
+          <button class="icon-btn danger" data-delete="${esc(c.key)}" title="${c.products ? 'Move its products first' : 'Delete'}"><i class="fas fa-trash"></i></button>
+        </div></td>
+      </tr>`).join('') : `<tr><td colspan="5"><div class="empty-state"><i class="fas fa-tags"></i><h3>No categories yet</h3><p>Add one to start building your menu.</p></div></td></tr>`;
+  }
+
+  async function load() { cats = (await api('/admin/api/categories')).categories; render(); }
+
+  function form(c) {
+    c = c || { label: '', blurb: '', icon: ICONS[0] };
+    return `
+      <div class="field"><label>Name</label><input name="label" maxlength="40" value="${esc(c.label)}" placeholder="e.g. Wraps" required></div>
+      <div class="field"><label>Short description <span class="muted">(shown on the home page)</span></label><input name="blurb" maxlength="80" value="${esc(c.blurb)}" placeholder="e.g. Grilled chicken & beef wraps"></div>
+      <div class="field"><label>Icon</label><input type="hidden" name="icon" value="${esc(c.icon)}">
+        <div class="icon-grid">${ICONS.map(i => `<button type="button" data-icon="${i}" class="${i === c.icon ? 'selected' : ''}" title="${i.replace('fa-', '')}"><i class="fas ${i}"></i></button>`).join('')}</div></div>`;
+  }
+  const pickIcons = f => f.querySelector('.icon-grid').addEventListener('click', e => {
+    const b = e.target.closest('[data-icon]'); if (!b) return;
+    f.icon.value = b.dataset.icon;
+    f.querySelectorAll('[data-icon]').forEach(x => x.classList.toggle('selected', x === b));
+  });
+  const read = f => ({ label: f.label.value, blurb: f.blurb.value, icon: f.icon.value });
+
+  document.getElementById('addBtn').addEventListener('click', () => dialog({
+    title: 'Add category', body: form(), submit: 'Add category', onOpen: pickIcons,
+    onSubmit: async f => { await api('/admin/api/categories', { method: 'POST', body: read(f) }); toast(`${f.label.value} added`); load(); },
+  }));
+
+  body.addEventListener('click', async e => {
+    const mv = e.target.closest('[data-move]');
+    const ed = e.target.closest('[data-edit]');
+    const del = e.target.closest('[data-delete]');
+    try {
+      if (mv && !mv.disabled) { await api(`/admin/api/categories/${mv.dataset.key}`, { method: 'PATCH', body: { move: Number(mv.dataset.move) } }); load(); }
+      if (ed) {
+        const c = cats.find(x => x.key === ed.dataset.edit);
+        dialog({ title: `Edit ${c.label}`, body: form(c), onOpen: pickIcons,
+          onSubmit: async f => { await api(`/admin/api/categories/${c.key}`, { method: 'PATCH', body: read(f) }); toast('Category saved'); load(); } });
+      }
+      if (del) {
+        const c = cats.find(x => x.key === del.dataset.delete);
+        if (c.products) return toast(`${c.label} still has ${c.products} product(s). Move or delete them on the Products page first.`);
+        dialog({ title: 'Delete category?', submit: 'Delete', danger: true, body: `<p style="font-size:.9rem">Delete <strong>${esc(c.label)}</strong>?</p>`,
+          onSubmit: async () => { await api(`/admin/api/categories/${c.key}`, { method: 'DELETE' }); toast(`${c.label} deleted`); load(); } });
+      }
+    } catch (err) { toast(err.message); }
+  });
+
+  body.addEventListener('change', async e => {
+    const box = e.target.closest('[data-active]'); if (!box) return;
+    try {
+      await api(`/admin/api/categories/${box.dataset.active}`, { method: 'PATCH', body: { active: box.checked } });
+      toast(box.checked ? 'Category is visible on the website' : 'Category hidden from the website');
+    } catch (err) { box.checked = !box.checked; toast(err.message); }
+  });
+
+  load().catch(e => toast(e.message));
+})();
+</script>
+{% endblock %}

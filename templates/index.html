@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% from "_macros.html" import product_card %}
+
+{% block content %}
+<section class="hero">
+  <div class="container hero-grid">
+    <div>
+      <span class="eyebrow">Madina, Accra</span>
+      <h1>Big flavour.<br><span>Small prices.</span></h1>
+      <p class="lead">Beef smashed thin on a hot griddle, cheddar melted on top, in a toasted bun. Delivered across Accra or ready to collect from our kitchen.</p>
+      <div class="hero-actions">
+        <a href="{{ url_for('menu_page') }}" class="btn btn-primary">Order now</a>
+        <a href="{{ url_for('track_page') }}" class="btn btn-outline">Track an order</a>
+      </div>
+      <ul class="facts">
+        <li><strong>Today</strong>{{ opening_line }}</li>
+        {% if fulfilment.delivery %}
+        <li><strong>Delivery</strong>from {{ min_delivery_fee | money | replace('.00', '') }}{% if free_delivery_threshold > 0 %}, free over {{ free_delivery_threshold | money | replace('.00', '') }}{% endif %}</li>
+        {% else %}
+        <li><strong>Pickup</strong>Madina Market Road</li>
+        {% endif %}
+        <li><strong>Pay</strong>MoMo, card or cash</li>
+      </ul>
+    </div>
+    <div class="hero-photo">
+      <img src="https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=1100&q=80&auto=format&fit=crop" alt="A smash burger with melted cheese, lettuce and tomato">
+    </div>
+  </div>
+</section>
+
+{% if tiles %}
+<section class="section container" style="padding-bottom: 8px;">
+  <div class="section-head">
+    <h2>The menu</h2>
+    <a class="link" href="{{ url_for('menu_page') }}">See everything</a>
+  </div>
+  <div class="tiles">
+    {% for t in tiles %}
+    <a class="tile" href="{{ url_for('menu_page') }}?category={{ t.key }}">
+      <img src="{{ t.image }}" alt="" loading="lazy">
+      <span class="label"><strong>{{ t.label }}</strong><span>{{ t.count }} item{{ 's' if t.count != 1 }}</span></span>
+    </a>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<section class="section container">
+  <div class="section-head">
+    <div>
+      <h2>Most ordered</h2>
+      <p>What people in Accra keep coming back for.</p>
+    </div>
+  </div>
+  <div class="product-grid">
+    {% for p in products %}{{ product_card(p, show_category=true) }}{% endfor %}
+  </div>
+</section>
+
+<section class="info-band">
+  <div class="container info-grid">
+    {% if fulfilment.delivery %}
+    <div>
+      <h3>Delivery</h3>
+      <ul>
+        {% for key, (label, fee) in areas[:5] %}<li><span>{{ label }}</span><span>{{ fee | money }}</span></li>{% endfor %}
+      </ul>
+      <p class="hint">{% if free_delivery_threshold > 0 %}Free on orders over {{ free_delivery_threshold | money | replace('.00', '') }}. {% endif %}<a class="link" href="{{ url_for('policies_page') }}#delivery">All areas</a></p>
+    </div>
+    {% endif %}
+    {% if fulfilment.pickup %}
+    <div>
+      <h3>Pickup</h3>
+      <p>Order ahead and collect from our kitchen at {{ shop.address }}. Most orders are ready in about 20 minutes. Show your order reference at the counter.</p>
+    </div>
+    {% endif %}
+    <div>
+      <h3>Hours</h3>
+      <ul>
+        {% for days, time in hours %}<li><span>{{ days }}</span><span>{{ time }}</span></li>{% endfor %}
+      </ul>
+    </div>
+  </div>
+</section>
+{% endblock %}

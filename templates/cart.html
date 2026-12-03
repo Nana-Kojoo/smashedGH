@@ -1,0 +1,142 @@
+{% extends "base.html" %}
+{% block title %}Your Cart | Smashed GH{% endblock %}
+
+{% block content %}
+<div class="container">
+  <header class="page-header">
+    <a href="{{ url_for('menu_page') }}" class="back-link"><i class="fas fa-arrow-left"></i> Continue shopping</a>
+    <h1>Your cart</h1>
+    <p id="cartItemCount">&nbsp;</p>
+  </header>
+  <div id="cartContent"></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  (function () {
+    const { cart, money, escapeHtml, toast, api, config } = window.Smashed;
+    const PROMO_KEY = 'smashedgh_promo';
+    const { freeDeliveryThreshold, deliveryFees } = config.pricing;
+    const minFee = Math.min(...Object.values(deliveryFees));
+    const content = document.getElementById('cartContent');
+    const countEl = document.getElementById('cartItemCount');
+    let promo = JSON.parse(sessionStorage.getItem(PROMO_KEY) || 'null'); // {code}
+    let discount = 0;
+    let promoMsg = { text: '', cls: '' };
+
+    async function refreshPromo() {
+      if (!promo) { discount = 0; return; }
+      try {
+        const res = await api('/api/promo', { method: 'POST', body: { code: promo.code, subtotal: cart.subtotal() } });
+        discount = res.discount;
+        promoMsg = { text: `${res.code} applied`, cls: 'ok' };
+      } catch (err) {
+        discount = 0;
+        promoMsg = { text: `${promo.code}: ${err.message}`, cls: 'err' };
+      }
+    }
+
+    function render() {
+      const items = cart.detailed();
+      const count = cart.count();
+      countEl.textContent = `${count} item${count !== 1 ? 's' : ''} in your cart`;
+
+      if (!items.length) {
+        content.innerHTML = `
+          <div class="empty-cart">
+            <i class="fas fa-shopping-basket"></i>
+            <h2>Your cart is empty</h2>
+            <p>Add something from the menu and it will show up here.</p>
+            <a href="${config.urls.menu}" class="btn btn-primary">Go to the menu</a>
+          </div>`;
+        return;
+      }
+
+      const subtotal = cart.subtotal();
+      const remaining = Math.max(0, freeDeliveryThreshold - subtotal);
+      const pct = Math.min(100, (subtotal / freeDeliveryThreshold) * 100);
+      const soldOut = items.filter(i => !i.available);
+
+      content.innerHTML = `
+        <div class="two-col">
+          <div class="card">
+            ${soldOut.length ? `<div class="alert alert-error">${soldOut.map(i => escapeHtml(i.name)).join(', ')} ${soldOut.length > 1 ? 'are' : 'is'} sold out right now. Please remove ${soldOut.length > 1 ? 'them' : 'it'} to continue.</div>` : ''}
+            ${items.map(item => `
+              <div class="cart-item">
+                <img src="${escapeHtml(item.image)}" alt="${escapeHtml(item.name)}" class="cart-item-img" loading="lazy">
+                <div class="cart-item-info">
+                  <div class="name">${escapeHtml(item.name)}</div>
+                  <div class="desc">${escapeHtml(item.description)}</div>
+                  <div class="unit-price">${money(item.price)} each</div>
+                </div>
+                <div class="cart-item-actions">
+                  <div class="cart-item-total">${money(item.price * item.quantity)}</div>
+                  <div class="qty-control">
+                    <button class="qty-btn" data-dec="${item.id}" aria-label="Decrease quantity" ${item.quantity <= 1 ? 'disabled' : ''}><i class="fas fa-minus"></i></button>
+                    <span class="qty-value">${item.quantity}</span>
+                    <button class="qty-btn" data-inc="${item.id}" aria-label="Increase quantity" ${item.quantity >= 50 ? 'disabled' : ''}><i class="fas fa-plus"></i></button>
+                  </div>
+                  <button class="remove-btn" data-remove="${item.id}"><i class="fas fa-trash-alt"></i> Remove</button>
+                </div>
+              </div>`).join('')}
+          </div>
+
+          <aside class="card order-summary">
+            <h2>Summary</h2>
+            <div class="summary-row"><span>Subtotal (${count} item${count !== 1 ? 's' : ''})</span><span>${money(subtotal)}</span></div>
+            ${discount > 0 ? `<div class="summary-row discount"><span>Discount (${escapeHtml(promo.code)})</span><span>−${money(discount)}</span></div>` : ''}
+            <div class="summary-row"><span>Delivery</span><span>${remaining === 0 ? '<strong style="color:var(--green)">FREE</strong>' : 'from ' + money(minFee)}</span></div>
+            <div class="free-progress ${remaining === 0 ? 'done' : ''}">
+              ${remaining === 0 ? 'Free delivery on this order' : `Add ${money(remaining)} more for free delivery`}
+              <div class="bar"><span style="width:${pct}%"></span></div>
+            </div>
+            <div class="summary-divider"></div>
+            <div class="summary-row total"><span>Estimated total</span><span>${money(Math.max(0, subtotal - discount))}</span></div>
+            <p class="hint">Pickup is free. Delivery fee depends on your area and is confirmed at checkout.</p>
+
+            <div class="promo-row">
+              <input type="text" id="promoInput" placeholder="Promo code" value="${promo ? escapeHtml(promo.code) : ''}" autocomplete="off" aria-label="Promo code">
+              <button id="applyPromo">${promo ? 'Update' : 'Apply'}</button>
+            </div>
+            <div class="promo-msg ${promoMsg.cls}" id="promoMsg">${escapeHtml(promoMsg.text)}</div>
+
+            <a href="${config.urls.checkout}" class="btn btn-primary btn-block" ${soldOut.length ? 'aria-disabled="true" onclick="return false"' : ''}>
+              Checkout
+            </a>
+            <div class="secure-note">Card and Mobile Money payments are handled by Paystack.</div>
+          </aside>
+        </div>`;
+    }
+
+    content.addEventListener('click', async e => {
+      const t = e.target.closest('button');
+      if (!t) return;
+      const find = id => cart.items().find(i => i.id === Number(id));
+      if (t.dataset.inc) { cart.setQty(Number(t.dataset.inc), find(t.dataset.inc).quantity + 1); }
+      else if (t.dataset.dec) { cart.setQty(Number(t.dataset.dec), find(t.dataset.dec).quantity - 1); }
+      else if (t.dataset.remove) {
+        const name = window.Smashed.menuById.get(Number(t.dataset.remove)).name;
+        cart.remove(Number(t.dataset.remove));
+        toast(`${name} removed`);
+      } else if (t.id === 'applyPromo') {
+        const code = document.getElementById('promoInput').value.trim().toUpperCase();
+        if (!code) { promo = null; sessionStorage.removeItem(PROMO_KEY); promoMsg = { text: '', cls: '' }; }
+        else { promo = { code }; sessionStorage.setItem(PROMO_KEY, JSON.stringify(promo)); }
+        await refreshPromo();
+        if (promo && promoMsg.cls === 'err') { sessionStorage.removeItem(PROMO_KEY); promo = null; }
+        render();
+        return;
+      } else return;
+      await refreshPromo();
+      render();
+    });
+    content.addEventListener('keydown', e => {
+      if (e.target.id === 'promoInput' && e.key === 'Enter') document.getElementById('applyPromo').click();
+    });
+
+    refreshPromo().then(render);
+    render();
+  })();
+</script>
+{% endblock %}

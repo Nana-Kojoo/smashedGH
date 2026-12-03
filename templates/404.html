@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Page not found | Smashed GH{% endblock %}
+
+{% block content %}
+<div class="container">
+  <div class="empty-state" style="padding: 96px 0;">
+    <h1 style="margin-bottom: 12px;">Page not found</h1>
+    <p>That link doesn't go anywhere. It may be old or mistyped.</p>
+    <div class="hero-actions" style="justify-content:center;">
+      <a href="{{ url_for('menu_page') }}" class="btn btn-primary">Go to the menu</a>
+      <a href="{{ url_for('track_page') }}" class="btn btn-outline">Track an order</a>
+    </div>
+  </div>
+</div>
+{% endblock %}

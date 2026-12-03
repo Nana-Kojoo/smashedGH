@@ -1,0 +1,74 @@
+{% extends "admin/_layout.html" %}
+{% block title %}Messages{% endblock %}
+{% block page_title %}Messages{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Messages</h1>
+    <p>Sent from the Contact page on the website.</p>
+  </div>
+</div>
+
+<div class="status-tabs" id="tabs">
+  <button class="status-tab active" data-filter="open">To handle <span class="tab-count" id="countOpen">0</span></button>
+  <button class="status-tab" data-filter="all">All <span class="tab-count" id="countAll">0</span></button>
+</div>
+
+<div class="table-card" id="list"><div class="msg-item" style="color:#999;">Loading…</div></div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const { api, toast, esc, ago, initials } = window.Admin;
+  const SUBJECTS = { order: 'Order enquiry', delivery: 'Delivery question', payment: 'Payment issue', feedback: 'Feedback or complaint', partnership: 'Partnership / business', other: 'Other' };
+  let messages = [];
+  let filter = 'open';
+
+  function render() {
+    const open = messages.filter(m => !m.handled);
+    document.getElementById('countOpen').textContent = open.length;
+    document.getElementById('countAll').textContent = messages.length;
+    const list = filter === 'open' ? open : messages;
+    document.getElementById('list').innerHTML = list.length ? list.map(m => `
+      <div class="msg-item ${m.handled ? 'handled' : ''}">
+        <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap;">
+          <div class="customer-cell"><div class="customer-avatar">${esc(initials(m.name))}</div>
+            <div class="customer-info"><div class="name">${esc(m.name)}</div><div class="phone">${esc(SUBJECTS[m.subject] || m.subject)} · ${ago(m.created_at)}</div></div></div>
+          ${m.handled ? '<span class="status-badge status-completed">Handled</span>' : `<button class="btn btn-outline btn-sm" data-handled="${m.id}"><i class="fas fa-check"></i> Mark handled</button>`}
+        </div>
+        <p>${esc(m.message)}</p>
+        <div style="font-size:.82rem;display:flex;gap:14px;flex-wrap:wrap;">
+          <a href="tel:${esc(m.phone)}" class="link-btn"><i class="fas fa-phone"></i> ${esc(m.phone)}</a>
+          <a href="https://wa.me/${esc(m.phone.replace(/\D/g, '').replace(/^0/, '233'))}" target="_blank" rel="noopener" class="link-btn"><i class="fab fa-whatsapp"></i> WhatsApp</a>
+          <a href="mailto:${esc(m.email)}" class="link-btn"><i class="fas fa-envelope"></i> ${esc(m.email)}</a>
+        </div>
+      </div>`).join('') : `<div class="empty-state"><i class="fas fa-inbox"></i><h3>${filter === 'open' ? 'All caught up' : 'No messages yet'}</h3><p>New messages from the Contact page show up here.</p></div>`;
+  }
+
+  async function load() {
+    try { messages = (await api('/admin/api/messages')).messages; render(); }
+    catch (e) { if (e.message !== 'Signed out') toast(e.message); }
+  }
+
+  document.getElementById('tabs').addEventListener('click', e => {
+    const t = e.target.closest('[data-filter]'); if (!t) return;
+    filter = t.dataset.filter;
+    document.querySelectorAll('#tabs .status-tab').forEach(x => x.classList.toggle('active', x === t));
+    render();
+  });
+  document.getElementById('list').addEventListener('click', async e => {
+    const b = e.target.closest('[data-handled]'); if (!b) return;
+    try {
+      await api(`/admin/api/messages/${b.dataset.handled}`, { method: 'PATCH' });
+      messages.find(m => m.id === Number(b.dataset.handled)).handled = 1;
+      render(); window.Admin.pulse(); toast('Marked as handled');
+    } catch (err) { toast(err.message); }
+  });
+
+  load();
+  setInterval(load, 60000);
+})();
+</script>
+{% endblock %}

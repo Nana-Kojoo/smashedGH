@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Track Your Order | Smashed GH{% endblock %}
+
+{% block content %}
+<div class="container">
+  <header class="page-header center">
+    <h1>Track an order</h1>
+    <p>Enter the order reference from your receipt (it looks like <strong>SGH-AB12CD34</strong>).</p>
+  </header>
+
+  <div class="card track-card">
+    {% with messages = get_flashed_messages() %}
+      {% for m in messages %}<div class="alert alert-error">{{ m }}</div>{% endfor %}
+    {% endwith %}
+    <form method="get" action="{{ url_for('track_page') }}">
+      <div class="form-group">
+        <label for="ref">Order reference</label>
+        <input type="text" id="ref" name="ref" value="{{ ref }}" placeholder="SGH-XXXXXXXX" required autocomplete="off" style="text-transform:uppercase">
+      </div>
+      <button class="btn btn-dark btn-block" type="submit">Find my order</button>
+    </form>
+    <div class="recent-orders" id="recentOrders" hidden>
+      <h4>Your recent orders</h4>
+      <div id="recentList"></div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  (function () {
+    const { recentOrders, escapeHtml, money } = window.Smashed;
+    const list = recentOrders.list();
+    if (!list.length) return;
+    document.getElementById('recentOrders').hidden = false;
+    document.getElementById('recentList').innerHTML = list.map(o => `
+      <a href="/order/${encodeURIComponent(o.ref)}">
+        <span>${escapeHtml(o.ref)}</span>
+        <span class="muted">${new Date(o.at).toLocaleDateString('en-GH', { day: 'numeric', month: 'short' })}${o.total != null ? ' · ' + money(o.total) : ''}</span>
+      </a>`).join('');
+  })();
+</script>
+{% endblock %}

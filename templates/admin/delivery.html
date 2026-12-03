@@ -1,0 +1,213 @@
+{% extends "admin/_layout.html" %}
+{% block title %}Delivery{% endblock %}
+{% block page_title %}Delivery{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Delivery</h1>
+    <p>Dispatch riders, and set the areas you deliver to and what each costs.</p>
+  </div>
+  <div class="header-actions"><button class="btn btn-outline btn-sm" id="refreshBtn"><i class="fas fa-sync-alt"></i> Refresh</button></div>
+</div>
+
+<div class="summary-grid">
+  <div class="summary-card"><div class="summary-icon orange"><i class="fas fa-motorcycle"></i></div>
+    <div class="summary-info"><div class="value" id="sActive">0</div><div class="label">Deliveries in progress</div></div></div>
+  <div class="summary-card"><div class="summary-icon blue"><i class="fas fa-calendar-day"></i></div>
+    <div class="summary-info"><div class="value" id="sToday">0</div><div class="label">Delivery orders today</div></div></div>
+  <div class="summary-card"><div class="summary-icon green"><i class="fas fa-coins"></i></div>
+    <div class="summary-info"><div class="value" id="sFees">GH₵0</div><div class="label">Delivery fees today</div></div></div>
+  <div class="summary-card"><div class="summary-icon" style="background:#F3E5F5;color:#8E24AA;"><i class="fas fa-map-marker-alt"></i></div>
+    <div class="summary-info"><div class="value" id="sArea" style="font-size:1.1rem">–</div><div class="label">Busiest area (30 days)</div></div></div>
+</div>
+
+<div class="section-card">
+  <div class="head"><div><h3>Live deliveries</h3><p>Paid or cash delivery orders that haven't been delivered yet, oldest first</p></div></div>
+  <div class="body"><div class="delivery-grid" id="board"></div></div>
+</div>
+
+<div class="two-cols">
+  <div class="section-card">
+    <div class="head">
+      <div><h3>Delivery areas &amp; fees</h3><p>Customers pick one of the active areas at checkout</p></div>
+      <button class="btn btn-primary btn-sm" id="addZone"><i class="fas fa-plus"></i> Add area</button>
+    </div>
+    <div class="table-wrapper">
+      <table>
+        <thead><tr><th style="width:90px">Order</th><th>Area</th><th>Fee</th><th>Delivery time</th><th>Active</th><th></th></tr></thead>
+        <tbody id="zones"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="section-card">
+    <div class="head"><div><h3>Delivery settings</h3><p>Changes apply to the website immediately</p></div></div>
+    <div class="body">
+      <div class="toggle-line"><span><strong>Delivery</strong><br><span class="muted small-text">Turn off to pause deliveries (e.g. no riders)</span></span>
+        <label class="switch"><input type="checkbox" id="deliveryOn"><span></span></label></div>
+      <div class="toggle-line"><span><strong>Pickup</strong><br><span class="muted small-text">Customers collect from the kitchen</span></span>
+        <label class="switch"><input type="checkbox" id="pickupOn"><span></span></label></div>
+      <form class="toggle-line" id="thresholdForm" style="gap:10px">
+        <span><strong>Free delivery over</strong><br><span class="muted small-text">Set 0 to never charge delivery</span></span>
+        <span style="display:flex;gap:6px;align-items:center">GH₵<input class="inline-input num" type="number" min="0" step="1" id="threshold"><button class="btn btn-outline btn-sm" type="submit">Save</button></span>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const { api, toast, money, esc, ago, dialog, onNewOrder } = window.Admin;
+  const STATUSES = {{ statuses | tojson }};
+  const STATUS_CLASS = { received: 'status-received', confirmed: 'status-confirmed', preparing: 'status-preparing', ready: 'status-ready', out_for_delivery: 'status-out-for-delivery' };
+  const ordersUrl = {{ url_for('admin_orders') | tojson }};
+  let data = null;
+
+  const waNumber = phone => String(phone || '').replace(/\D/g, '').replace(/^0/, '233');
+
+  function riderMessage(o) {
+    const items = o.items.map(i => `${i.quantity}x ${i.name}`).join(', ');
+    const cash = o.paymentMethod === 'cash' && o.paymentStatus !== 'paid' ? `\nCOLLECT CASH: ${money(o.total)}` : '\nAlready paid';
+    return `Smashed GH delivery #${o.number} (${o.reference})\nCustomer: ${o.customerName} ${o.phone}\nAddress: ${o.address}, ${o.area}` +
+      `${o.landmark ? `\nLandmark: ${o.landmark}` : ''}${o.instructions ? `\nNote: ${o.instructions}` : ''}\nItems: ${items}${cash}`;
+  }
+
+  function renderBoard() {
+    const board = document.getElementById('board');
+    document.getElementById('sActive').textContent = data.active.length;
+    board.innerHTML = data.active.length ? data.active.map(o => {
+      const next = o.status === 'out_for_delivery' ? ['completed', 'Delivered', 'fa-check']
+        : o.status === 'ready' ? ['out_for_delivery', 'Out for delivery', 'fa-motorcycle']
+        : o.status === 'preparing' ? ['ready', 'Ready for rider', 'fa-check-circle']
+        : o.status === 'confirmed' ? ['preparing', 'Start preparing', 'fa-fire']
+        : ['confirmed', 'Accept', 'fa-check'];
+      const cashDue = o.paymentMethod === 'cash' && o.paymentStatus !== 'paid';
+      return `<div class="delivery-card">
+        <div class="top">
+          <a class="order-ref-link" href="${ordersUrl}?q=${encodeURIComponent(o.reference)}"><strong>#${o.number} · ${esc(o.customerName)}</strong><br>
+            <span class="order-ref small-text">${esc(o.reference)}</span> <span class="muted small-text">· ${ago(o.createdAt)}</span></a>
+          <span class="status-badge ${STATUS_CLASS[o.status]}">${esc(o.status === 'ready' ? 'Ready for rider' : STATUSES[o.status])}</span>
+        </div>
+        <div class="addr"><i class="fas fa-map-marker-alt" style="color:var(--orange)"></i> <strong>${esc(o.address)}</strong>, ${esc(o.area)}
+          ${o.landmark ? `<br><span class="muted">${/^near\s/i.test(o.landmark) ? '' : 'Near '}${esc(o.landmark)}</span>` : ''}${o.instructions ? `<br><em class="muted">"${esc(o.instructions)}"</em>` : ''}
+          <br><a href="tel:${esc(o.phone)}" style="color:inherit"><i class="fas fa-phone"></i> ${esc(o.phone)}</a></div>
+        <div class="small-text">${o.items.map(i => `${i.quantity}× ${esc(i.name)}`).join(', ')}</div>
+        <div>${cashDue ? `<span class="pill warn"><i class="fas fa-money-bill-wave"></i> Collect ${money(o.total)} cash</span>` : `<span class="pill ok"><i class="fas fa-check"></i> Paid ${money(o.total)}</span>`}</div>
+        <form class="rider" data-rider="${o.number}">
+          <input class="inline-input" name="riderName" placeholder="Rider name" value="${esc(o.riderName || '')}" maxlength="60">
+          <input class="inline-input" name="riderPhone" placeholder="Rider phone" value="${esc(o.riderPhone || '')}" maxlength="20" style="max-width:130px">
+          <button class="icon-btn" type="submit" title="Save rider"><i class="fas fa-save"></i></button>
+        </form>
+        <div class="actions">
+          <button class="btn btn-primary btn-sm" data-next="${o.number}" data-status="${next[0]}"><i class="fas ${next[2]}"></i> ${next[1]}</button>
+          ${o.riderPhone ? `<a class="btn btn-outline btn-sm" target="_blank" rel="noopener" href="https://wa.me/${waNumber(o.riderPhone)}?text=${encodeURIComponent(riderMessage(o))}"><i class="fab fa-whatsapp"></i> Send to rider</a>` : ''}
+          <a class="btn btn-outline btn-sm" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(o.address + ', ' + o.area + ', Accra')}"><i class="fas fa-map"></i> Map</a>
+        </div>
+      </div>`;
+    }).join('') : '<div class="empty-state" style="grid-column:1/-1"><i class="fas fa-motorcycle"></i><h3>No deliveries in progress</h3><p>Delivery orders appear here once they\'re paid (or placed as cash).</p></div>';
+  }
+
+  function renderZones() {
+    const z = data.zones;
+    document.getElementById('zones').innerHTML = z.length ? z.map((a, i) => `
+      <tr>
+        <td><div class="actions-cell">
+          <button class="icon-btn" data-move="-1" data-key="${esc(a.key)}" ${i === 0 ? 'disabled' : ''} title="Move up"><i class="fas fa-arrow-up"></i></button>
+          <button class="icon-btn" data-move="1" data-key="${esc(a.key)}" ${i === z.length - 1 ? 'disabled' : ''} title="Move down"><i class="fas fa-arrow-down"></i></button></div></td>
+        <td><strong>${esc(a.label)}</strong></td>
+        <td class="amount-cell">${money(a.fee)}</td>
+        <td>${esc(a.eta || '–')}</td>
+        <td><label class="switch"><input type="checkbox" data-zone-active="${esc(a.key)}" ${a.active ? 'checked' : ''}><span></span></label></td>
+        <td><div class="actions-cell"><button class="icon-btn" data-edit="${esc(a.key)}" title="Edit"><i class="fas fa-pen"></i></button>
+          <button class="icon-btn danger" data-delete="${esc(a.key)}" title="Delete"><i class="fas fa-trash"></i></button></div></td>
+      </tr>`).join('') : '<tr><td colspan="6" class="muted">No areas yet. Add the first one.</td></tr>';
+  }
+
+  function renderSettings() {
+    document.getElementById('deliveryOn').checked = data.settings.deliveryEnabled;
+    document.getElementById('pickupOn').checked = data.settings.pickupEnabled;
+    const t = document.getElementById('threshold');
+    if (document.activeElement !== t) t.value = data.settings.freeDeliveryThreshold;
+    document.getElementById('sToday').textContent = data.stats.today;
+    document.getElementById('sFees').textContent = money(data.stats.feesToday);
+    document.getElementById('sArea').textContent = data.stats.topArea || '–';
+  }
+
+  async function load() {
+    data = await api('/admin/api/delivery');
+    // don't wipe a rider name someone is typing
+    const typing = document.activeElement && document.activeElement.closest('[data-rider]');
+    if (!typing) renderBoard();
+    renderZones(); renderSettings();
+  }
+
+  const zoneForm = a => `
+    <div class="field"><label>Area name</label><input name="label" maxlength="40" value="${esc(a?.label || '')}" placeholder="e.g. Spintex" required></div>
+    <div class="field-row">
+      <div class="field"><label>Delivery fee (GH₵)</label><input name="fee" type="number" min="0" step="0.5" value="${a ? a.fee : ''}" required></div>
+      <div class="field"><label>Delivery time</label><input name="eta" maxlength="30" value="${esc(a?.eta || '')}" placeholder="e.g. 30–45 min"></div>
+    </div>`;
+  const readZone = f => ({ label: f.label.value, fee: f.fee.value, eta: f.eta.value });
+
+  document.getElementById('addZone').addEventListener('click', () => dialog({ title: 'Add delivery area', body: zoneForm(), submit: 'Add area',
+    onSubmit: async f => { await api('/admin/api/zones', { method: 'POST', body: readZone(f) }); toast(`${f.label.value} added`); load(); } }));
+
+  document.getElementById('zones').addEventListener('click', async e => {
+    const mv = e.target.closest('[data-move]'), ed = e.target.closest('[data-edit]'), del = e.target.closest('[data-delete]');
+    try {
+      if (mv && !mv.disabled) { await api(`/admin/api/zones/${mv.dataset.key}`, { method: 'PATCH', body: { move: Number(mv.dataset.move) } }); load(); }
+      if (ed) {
+        const a = data.zones.find(z => z.key === ed.dataset.edit);
+        dialog({ title: `Edit ${a.label}`, body: zoneForm(a), onSubmit: async f => { await api(`/admin/api/zones/${a.key}`, { method: 'PATCH', body: readZone(f) }); toast('Area saved'); load(); } });
+      }
+      if (del) {
+        const a = data.zones.find(z => z.key === del.dataset.delete);
+        dialog({ title: 'Delete area?', submit: 'Delete', danger: true,
+          body: `<p style="font-size:.9rem">Stop delivering to <strong>${esc(a.label)}</strong> and remove it? Past orders are kept. (To pause it instead, switch it off.)</p>`,
+          onSubmit: async () => { await api(`/admin/api/zones/${a.key}`, { method: 'DELETE' }); toast(`${a.label} removed`); load(); } });
+      }
+    } catch (err) { toast(err.message); }
+  });
+  document.getElementById('zones').addEventListener('change', async e => {
+    const b = e.target.closest('[data-zone-active]'); if (!b) return;
+    try { await api(`/admin/api/zones/${b.dataset.zoneActive}`, { method: 'PATCH', body: { active: b.checked } }); toast(b.checked ? 'Area is live at checkout' : 'Area paused'); }
+    catch (err) { b.checked = !b.checked; toast(err.message); }
+  });
+
+  async function saveSetting(body, msg) {
+    try { await api('/admin/api/settings', { method: 'PATCH', body }); toast(msg); } catch (err) { toast(err.message); }
+    load();
+  }
+  document.getElementById('deliveryOn').addEventListener('change', e => saveSetting({ deliveryEnabled: e.target.checked }, e.target.checked ? 'Delivery is on' : 'Delivery paused. Checkout offers pickup only'));
+  document.getElementById('pickupOn').addEventListener('change', e => saveSetting({ pickupEnabled: e.target.checked }, e.target.checked ? 'Pickup is on' : 'Pickup paused'));
+  document.getElementById('thresholdForm').addEventListener('submit', e => { e.preventDefault(); saveSetting({ freeDeliveryThreshold: document.getElementById('threshold').value }, 'Free-delivery amount saved'); });
+
+  const board = document.getElementById('board');
+  board.addEventListener('submit', async e => {
+    const f = e.target.closest('[data-rider]'); if (!f) return;
+    e.preventDefault();
+    try {
+      await api(`/admin/api/orders/${f.dataset.rider}`, { method: 'PATCH', body: { riderName: f.riderName.value, riderPhone: f.riderPhone.value } });
+      f.querySelector('input').blur(); toast('Rider saved'); load();
+    } catch (err) { toast(err.message); }
+  });
+  board.addEventListener('click', async e => {
+    const b = e.target.closest('[data-next]'); if (!b) return;
+    const o = data.active.find(x => x.number === Number(b.dataset.next));
+    if (b.dataset.status === 'out_for_delivery' && !o.riderName && !confirm('No rider assigned yet. Mark as out for delivery anyway?')) return;
+    try {
+      await api(`/admin/api/orders/${o.number}`, { method: 'PATCH', body: { status: b.dataset.status } });
+      toast(`Order #${o.number} → ${STATUSES[b.dataset.status]}`); load(); window.Admin.pulse();
+    } catch (err) { toast(err.message); }
+  });
+
+  document.getElementById('refreshBtn').addEventListener('click', () => load().then(() => toast('Refreshed')));
+  onNewOrder(load);
+  load().catch(e => toast(e.message));
+  setInterval(() => load().catch(() => {}), 30000);
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Help &amp; Policies | Smashed GH{% endblock %}
+
+{% block content %}
+<div class="container">
+  <header class="page-header">
+    <h1>Help &amp; policies</h1>
+    <p>Everything you need to know about ordering, delivery, payments and refunds.</p>
+    <nav class="policy-nav" aria-label="On this page">
+      <a href="#delivery">Delivery</a><a href="#faq">FAQ</a><a href="#refunds">Refunds</a><a href="#terms">Terms</a><a href="#privacy">Privacy</a>
+    </nav>
+  </header>
+
+  <div class="prose">
+    <h2 id="delivery">Delivery areas &amp; fees</h2>
+    <p>We deliver across these areas of Accra. Delivery is <strong>free on orders over {{ free_threshold | money }}</strong>, and pickup from our Madina kitchen is always free.</p>
+    <table>
+      <thead><tr><th>Area</th><th>Delivery fee</th></tr></thead>
+      <tbody>
+        {% for key, (label, fee) in areas.items() %}<tr><td>{{ label }}</td><td>{{ fee | money }}</td></tr>{% endfor %}
+      </tbody>
+    </table>
+    <p>Most deliveries arrive within 30–45 minutes once your order is being prepared. Busy periods may take a little longer.</p>
+
+    <h2 id="faq">Frequently asked questions</h2>
+    <p><strong>How do I pay?</strong><br>Mobile Money (MTN MoMo, Telecel Cash, AirtelTigo Money) or Visa/Mastercard through Paystack, or cash when you receive your order.</p>
+    <p><strong>How do I track my order?</strong><br>Your receipt page updates live. You can also open <a href="{{ url_for('track_page') }}">Track Order</a> and enter your order reference.</p>
+    <p><strong>My MoMo payment was deducted but the order says unpaid.</strong><br>Payments can take a minute to confirm. Refresh your receipt page. If it still shows unpaid after 10 minutes, <a href="{{ url_for('contact_page') }}">contact us</a> with your order reference.</p>
+    <p><strong>Can I change my order?</strong><br>Call or WhatsApp us straight away. We can usually make changes before the kitchen starts preparing it.</p>
+
+    <h2 id="refunds">Refund policy</h2>
+    <ul>
+      <li>If your order is cancelled before we start preparing it, you'll get a full refund to your original payment method.</li>
+      <li>If something is missing or wrong, contact us within 24 hours and we'll replace the item or refund it.</li>
+      <li>Mobile Money and card refunds are sent through Paystack and usually arrive within 3–10 working days.</li>
+    </ul>
+
+    <h2 id="terms">Terms &amp; conditions</h2>
+    <p>By placing an order you confirm that the details you provide are accurate. Prices shown on the website are in Ghana cedis (GH₵) and include applicable taxes. We may cancel orders we can't fulfil, and will refund any payment in full when we do. Promo codes can't be combined and have minimum order amounts.</p>
+
+    <h2 id="privacy">Privacy</h2>
+    <p>We collect your name, phone number, email and delivery address only to prepare, deliver and support your order. Card and Mobile Money details are handled by Paystack. We never see or store them. We don't sell your information. To have your data removed, <a href="{{ url_for('contact_page') }}">contact us</a>.</p>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,20 @@
+{% macro product_card(p, show_category=false) %}
+<article class="dish {{ '' if p.available else 'sold-out' }}">
+  <div class="dish-media">
+    <img src="{{ p.image }}" alt="{{ p.name }}" loading="lazy">
+    {% if not p.available %}<span class="dish-tag">Sold out</span>
+    {% elif p.badge %}<span class="dish-tag">{{ p.badge }}</span>{% endif %}
+  </div>
+  <div class="dish-body">
+    {% if show_category %}<div class="dish-cat">{{ p.categoryLabel }}</div>{% endif %}
+    <h3 class="dish-name">{{ p.name }}</h3>
+    <p class="dish-desc">{{ p.description }}</p>
+    <div class="dish-foot">
+      <span class="dish-price">{{ p.price | money }}</span>
+      <button class="dish-add" data-add-to-cart="{{ p.id }}" aria-label="Add {{ p.name }} to cart" {{ '' if p.available else 'disabled' }}>
+        {% if p.available %}<i class="fas fa-plus" aria-hidden="true"></i> Add{% else %}Sold out{% endif %}
+      </button>
+    </div>
+  </div>
+</article>
+{% endmacro %}

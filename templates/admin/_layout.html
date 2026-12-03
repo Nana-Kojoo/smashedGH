@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex">
+  <title>{% block title %}Admin{% endblock %} | Smashed GH</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/admin.css') }}">
+  {% block head %}{% endblock %}
+</head>
+<body>
+  {% set nav_sections = [
+    ('Main', [
+      ('dashboard', 'Dashboard', 'fa-th-large', url_for('admin_dashboard')),
+      ('orders', 'Orders', 'fa-receipt', url_for('admin_orders')),
+      ('products', 'Products', 'fa-utensils', url_for('admin_products')),
+      ('categories', 'Categories', 'fa-tags', url_for('admin_categories')),
+      ('payments', 'Payments', 'fa-credit-card', url_for('admin_payments')),
+      ('delivery', 'Delivery', 'fa-truck', url_for('admin_delivery')),
+    ]),
+    ('Management', [
+      ('inventory', 'Inventory', 'fa-boxes', url_for('admin_inventory')),
+      ('reports', 'Reports', 'fa-chart-line', url_for('admin_reports')),
+      ('messages', 'Messages', 'fa-envelope', url_for('admin_messages')),
+    ]),
+  ] %}
+
+
+  <div class="admin-layout">
+    <div class="sidebar-overlay" id="sidebarOverlay"></div>
+
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-header">
+        <a href="{{ url_for('admin_dashboard') }}" class="sidebar-logo">SMASHED <span>GH</span></a>
+        <button class="sidebar-toggle" id="sidebarToggle" aria-label="Toggle sidebar"><i class="fas fa-bars"></i></button>
+      </div>
+
+      <nav class="sidebar-nav">
+        {% for section, items in nav_sections %}
+          <div class="nav-section-label">{{ section }}</div>
+          {% for key, label, icon, href in items %}
+          <a href="{{ href }}" class="nav-item {{ 'active' if admin_page == key }}">
+            <i class="fas {{ icon }}"></i>
+            <span class="nav-label">{{ label }}</span>
+            {% if key == 'orders' %}<span class="nav-badge" id="badgeOrders" hidden></span>{% endif %}
+            {% if key == 'messages' %}<span class="nav-badge" id="badgeMessages" hidden></span>{% endif %}
+            {% if key == 'inventory' %}<span class="nav-badge" id="badgeStock" hidden title="Low or out of stock"></span>{% endif %}
+          </a>
+          {% endfor %}
+        {% endfor %}
+        <a href="{{ url_for('home') }}" class="nav-item" target="_blank" rel="noopener">
+          <i class="fas fa-store"></i><span class="nav-label">View shop</span>
+        </a>
+
+
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-user">
+          <div class="sidebar-avatar">{{ admin_initials }}</div>
+          <div class="sidebar-user-info">
+            <div class="name">{{ admin_name }}</div>
+            <div class="role">Signed in</div>
+          </div>
+        </div>
+        <form method="post" action="{{ url_for('admin_logout') }}">
+          <button class="sidebar-signout" type="submit"><i class="fas fa-sign-out-alt"></i><span>Sign out</span></button>
+        </form>
+      </div>
+    </aside>
+
+    <div class="main-content">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="mobile-menu-btn" id="mobileMenuBtn" aria-label="Open menu"><i class="fas fa-bars"></i></button>
+          <h1 class="page-title">{% block page_title %}{% endblock %}</h1>
+        </div>
+        <div class="topbar-right">
+          {% block topbar_extra %}{% endblock %}
+          <button class="topbar-icon-btn" id="soundBtn" aria-label="New-order sound" title="Sound for new orders"><i class="fas fa-volume-mute"></i></button>
+          <a class="topbar-icon-btn" href="{{ url_for('admin_messages') }}" aria-label="Messages" title="Messages" style="text-decoration:none;color:inherit;">
+            <i class="fas fa-bell"></i><span class="notification-dot" id="notifDot" hidden></span>
+          </a>
+          <div class="topbar-avatar" title="{{ admin_name }}">{{ admin_initials }}</div>
+        </div>
+      </header>
+
+      <div class="page-content">
+        {% block content %}{% endblock %}
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+  /* Shared admin behaviour: sidebar, toast, API helper, live badges + new-order alert */
+  window.Admin = (function () {
+    const sidebar = document.getElementById('sidebar');
+    const toggle = document.getElementById('sidebarToggle');
+    const overlay = document.getElementById('sidebarOverlay');
+
+    function setCollapsed(c) {
+      sidebar.classList.toggle('collapsed', c);
+      toggle.innerHTML = c ? '<i class="fas fa-chevron-right"></i>' : '<i class="fas fa-bars"></i>';
+      localStorage.setItem('admin_sidebar_collapsed', c ? '1' : '0');
+    }
+    toggle.addEventListener('click', () => setCollapsed(!sidebar.classList.contains('collapsed')));
+    const isPhone = () => window.innerWidth <= 768;
+    if (!isPhone()) setCollapsed(window.innerWidth < 1024 || localStorage.getItem('admin_sidebar_collapsed') === '1');
+
+    const closeMobile = () => { sidebar.classList.remove('mobile-open'); overlay.classList.remove('show'); document.body.style.overflow = ''; };
+    document.getElementById('mobileMenuBtn').addEventListener('click', () => {
+      sidebar.classList.remove('collapsed');   // the phone drawer always shows full labels
+      sidebar.classList.add('mobile-open'); overlay.classList.add('show'); document.body.style.overflow = 'hidden';
+    });
+    overlay.addEventListener('click', closeMobile);
+    window.addEventListener('resize', () => { if (window.innerWidth > 768) closeMobile(); });
+
+    let toastTimer;
+    function toast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg; t.classList.add('show');
+      clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2400);
+    }
+
+    async function api(url, opts = {}) {
+      const res = await fetch(url, {
+        ...opts,
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+        body: opts.body ? JSON.stringify(opts.body) : undefined,
+      });
+      if (res.status === 401) { location.href = {{ url_for('admin_login') | tojson }} + '?next=' + encodeURIComponent(location.pathname); throw new Error('Signed out'); }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Request failed');
+      return data;
+    }
+
+    const money = n => 'GH₵' + Number(n || 0).toLocaleString('en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const initials = name => String(name || '?').split(/\s+/).map(n => n[0]).join('').slice(0, 2).toUpperCase();
+    const fmtDate = iso => iso ? new Date(iso).toLocaleString('en-GH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+    const ago = iso => {
+      if (!iso) return '';
+      const m = Math.round((Date.now() - new Date(iso)) / 60000);
+      if (m < 1) return 'just now';
+      if (m < 60) return `${m} min ago`;
+      if (m < 1440) return `${Math.round(m / 60)} hr ago`;
+      return fmtDate(iso);
+    };
+
+    // ---- sound ----
+    let sound = localStorage.getItem('kitchen_sound') === '1';
+    const soundBtn = document.getElementById('soundBtn');
+    const paintSound = () => { soundBtn.innerHTML = `<i class="fas ${sound ? 'fa-volume-up' : 'fa-volume-mute'}"></i>`; soundBtn.classList.toggle('on', sound); soundBtn.title = sound ? 'New-order sound on' : 'New-order sound off'; };
+    function beep() {
+      if (!sound) return;
+      try {
+        const ctx = new AudioContext();
+        [0, 0.25, 0.5].forEach(t => {
+          const o = ctx.createOscillator(), g = ctx.createGain();
+          o.frequency.value = 880; o.connect(g); g.connect(ctx.destination);
+          g.gain.setValueAtTime(0.3, ctx.currentTime + t); g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + t + 0.2);
+          o.start(ctx.currentTime + t); o.stop(ctx.currentTime + t + 0.2);
+        });
+      } catch {}
+    }
+    soundBtn.addEventListener('click', () => { sound = !sound; localStorage.setItem('kitchen_sound', sound ? '1' : '0'); paintSound(); if (sound) { beep(); toast('Sound on: you\'ll hear a chime for new orders'); } });
+    paintSound();
+
+    // ---- live badges + new-order alert ----
+    const listeners = [];
+    let lastId = null;
+    async function pulse() {
+      try {
+        const p = await api({{ url_for('admin_api_pulse') | tojson }});
+        const bo = document.getElementById('badgeOrders');
+        bo.hidden = !p.newOrders; bo.textContent = p.newOrders;
+        const bm = document.getElementById('badgeMessages');
+        bm.hidden = !p.unreadMessages; bm.textContent = p.unreadMessages;
+        document.getElementById('notifDot').hidden = !p.unreadMessages;
+        const bs = document.getElementById('badgeStock');
+        bs.hidden = !p.stockAlerts; bs.textContent = p.stockAlerts;
+        if (lastId !== null && p.latestOrderId > lastId) {
+          beep();
+          toast('New order received!');
+          listeners.forEach(fn => fn(p));
+        }
+        lastId = p.latestOrderId;
+      } catch {}
+    }
+    pulse();
+    setInterval(pulse, 15000);
+
+    // ---- simple form dialog: Admin.dialog({title, body, submit, onSubmit(form) }) ----
+    function dialog({ title, body, submit = 'Save', danger = false, onSubmit, onOpen }) {
+      const wrap = document.createElement('div');
+      wrap.className = 'modal-overlay show';
+      wrap.innerHTML = `<form class="modal small" novalidate>
+          <div class="modal-header"><h2>${esc(title)}</h2><button type="button" class="modal-close" data-close aria-label="Close"><i class="fas fa-times"></i></button></div>
+          <div class="modal-body"><div class="form-error" hidden></div>${body}</div>
+          <div class="modal-footer"><button type="button" class="btn btn-outline" data-close>Cancel</button>
+            <button type="submit" class="btn btn-primary" ${danger ? 'style="background:#C62828;box-shadow:none"' : ''}>${esc(submit)}</button></div>
+        </form>`;
+      document.body.appendChild(wrap);
+      document.body.style.overflow = 'hidden';
+      const form = wrap.querySelector('form');
+      const close = () => { wrap.remove(); document.body.style.overflow = ''; document.removeEventListener('keydown', onKey); };
+      const onKey = e => { if (e.key === 'Escape') close(); };
+      document.addEventListener('keydown', onKey);
+      wrap.addEventListener('click', e => { if (e.target === wrap || e.target.closest('[data-close]')) close(); });
+      form.addEventListener('submit', async e => {
+        e.preventDefault();
+        const btn = form.querySelector('[type=submit]');
+        const err = form.querySelector('.form-error');
+        btn.disabled = true; err.hidden = true;
+        try { await onSubmit(form); close(); }
+        catch (ex) { err.textContent = ex.message; err.hidden = false; }
+        finally { btn.disabled = false; }
+      });
+      if (onOpen) onOpen(form);
+      const first = form.querySelector('input:not([type=hidden]), select, textarea');
+      if (first) first.focus();
+      return { form, close };
+    }
+
+    return { api, toast, money, esc, initials, fmtDate, ago, onNewOrder: fn => listeners.push(fn), pulse, dialog };
+  })();
+  </script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

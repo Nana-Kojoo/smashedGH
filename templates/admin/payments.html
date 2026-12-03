@@ -1,0 +1,178 @@
+{% extends "admin/_layout.html" %}
+{% block title %}Payments{% endblock %}
+{% block page_title %}Payments{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Payments</h1>
+    <p>Every Mobile Money, card and cash payment. Check pending payments, record cash and send refunds.</p>
+  </div>
+  <div class="header-actions">
+    <a class="btn btn-outline btn-sm" id="csvBtn" href="#"><i class="fas fa-file-export"></i> Export CSV</a>
+    <a class="btn btn-outline btn-sm" href="https://dashboard.paystack.com/#/transactions" target="_blank" rel="noopener"><i class="fas fa-external-link-alt"></i> Paystack dashboard</a>
+  </div>
+</div>
+
+{% if not paystack_on %}
+<div class="form-error" style="margin-bottom:16px;background:#FFF6E0;color:#8A5A00">Online payments are off: add <code>PAYSTACK_SECRET_KEY</code> to <code>.env</code> to take Mobile Money and cards, check payments and send refunds.</div>
+{% endif %}
+
+<div class="range-bar" id="rangeBar">
+  <button class="card-filter" data-days="1">Today</button>
+  <button class="card-filter" data-days="7">7 days</button>
+  <button class="card-filter active" data-days="30">30 days</button>
+  <button class="card-filter" data-days="90">90 days</button>
+  <span class="muted small-text" style="margin-left:6px">or</span>
+  <input type="date" id="from" aria-label="From"> <span class="muted">to</span> <input type="date" id="to" aria-label="To">
+</div>
+
+<div class="kpi-grid">
+  <div class="kpi"><div class="label">Money received</div><div class="value" id="kReceived">–</div><div class="sub" id="kReceivedSub"></div></div>
+  <div class="kpi"><div class="label">Cash still to collect</div><div class="value" id="kCashDue">–</div><div class="sub" id="kCashDueSub"></div></div>
+  <div class="kpi"><div class="label">Awaiting online payment</div><div class="value" id="kPending">–</div><div class="sub" id="kPendingSub"></div></div>
+  <div class="kpi"><div class="label">Refunded</div><div class="value" id="kRefunded">–</div><div class="sub" id="kRefundedSub"></div></div>
+</div>
+
+<div class="filter-bar">
+  <div class="search-box"><i class="fas fa-search"></i><input type="text" id="search" placeholder="Search by order ref, customer, phone or Paystack reference..."></div>
+  <div class="filter-divider"></div>
+  <select class="filter-select" id="methodFilter" aria-label="Method">
+    <option value="all">All methods</option><option value="momo">Mobile Money</option><option value="card">Card</option><option value="cash">Cash</option>
+  </select>
+  <select class="filter-select" id="statusFilter" aria-label="Payment status">
+    <option value="all">All statuses</option>
+    {% for key, label in payment_statuses.items() %}<option value="{{ key }}">{{ 'Cash due' if key == 'unpaid' else label }}</option>{% endfor %}
+  </select>
+</div>
+
+<div class="table-card">
+  <div class="table-wrapper">
+    <table>
+      <thead><tr><th>Order</th><th>Customer</th><th>Method</th><th>Amount</th><th>Status</th><th>Paystack ref</th><th>Date</th><th>Actions</th></tr></thead>
+      <tbody id="payBody"><tr><td colspan="8" class="muted">Loading…</td></tr></tbody>
+    </table>
+  </div>
+  <div class="pagination">
+    <div class="pagination-info" id="pageInfo"></div>
+    <div class="pagination-controls" id="pager"></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const { api, toast, money, esc, fmtDate, initials, dialog } = window.Admin;
+  const PAGE = 15;
+  const METHOD = { momo: ['Mobile Money', 'fa-mobile-alt'], card: ['Card', 'fa-credit-card'], cash: ['Cash', 'fa-money-bill-wave'] };
+  const ordersUrl = {{ url_for('admin_orders') | tojson }};
+  const csvBase = {{ url_for('admin_payments_csv') | tojson }};
+  let orders = [], range = {}, page = 1;
+
+  const iso = d => d.toISOString().slice(0, 10);
+  function setDays(n) {
+    const to = new Date(), from = new Date(); from.setUTCDate(from.getUTCDate() - (n - 1));
+    document.getElementById('from').value = iso(from); document.getElementById('to').value = iso(to);
+  }
+
+  function payBadge(o) {
+    const map = { paid: ['status-paid', 'Paid'], pending: ['status-pending', 'Pending'], unpaid: ['status-pending', 'Cash due'], failed: ['status-failed', 'Failed'], refunded: ['status-cancelled', 'Refunded'] };
+    const [cls, label] = map[o.paymentStatus] || ['status-pending', o.paymentStatus];
+    return `<span class="status-badge ${cls}">${label}</span>${o.status === 'cancelled' && o.paymentStatus !== 'refunded' ? ' <span class="pill">order cancelled</span>' : ''}`;
+  }
+
+  function actions(o) {
+    const a = [];
+    if (o.paymentMethod !== 'cash' && ['pending', 'failed'].includes(o.paymentStatus)) a.push(`<button class="btn btn-outline btn-sm" data-verify="${o.number}" title="Ask Paystack for the latest status"><i class="fas fa-sync-alt"></i> Check</button>`);
+    if (o.paymentMethod === 'cash' && o.paymentStatus === 'unpaid' && o.status !== 'cancelled') a.push(`<button class="btn btn-outline btn-sm" data-cash="${o.number}"><i class="fas fa-money-bill-wave"></i> Cash received</button>`);
+    if (o.paymentMethod !== 'cash' && o.paymentStatus === 'paid' && o.paystackTxn) a.push(`<button class="icon-btn danger" data-refund="${o.number}" title="Refund through Paystack"><i class="fas fa-undo"></i></button>`);
+    a.push(`<a class="icon-btn" href="${ordersUrl}?q=${encodeURIComponent(o.reference)}" title="Open order"><i class="fas fa-eye"></i></a>`);
+    return `<div class="actions-cell">${a.join('')}</div>`;
+  }
+
+  function render() {
+    const q = document.getElementById('search').value.trim().toLowerCase();
+    const m = document.getElementById('methodFilter').value, st = document.getElementById('statusFilter').value;
+    const list = orders.filter(o => (m === 'all' || o.paymentMethod === m) && (st === 'all' || o.paymentStatus === st) &&
+      (!q || [o.reference, o.customerName, o.phone, o.paystackTxn].some(v => String(v || '').toLowerCase().includes(q))));
+    const pages = Math.max(1, Math.ceil(list.length / PAGE)); page = Math.min(page, pages);
+    const rows = list.slice((page - 1) * PAGE, page * PAGE);
+    document.getElementById('payBody').innerHTML = rows.length ? rows.map(o => `
+      <tr>
+        <td><span class="order-ref">${esc(o.reference)}</span><br><span class="muted small-text">#${o.number}</span></td>
+        <td><div class="customer-cell"><div class="customer-avatar">${esc(initials(o.customerName))}</div><div class="customer-info"><div class="name">${esc(o.customerName)}</div><div class="phone">${esc(o.phone)}</div></div></div></td>
+        <td><span class="fulfilment-badge"><i class="fas ${METHOD[o.paymentMethod][1]}"></i> ${METHOD[o.paymentMethod][0]}</span></td>
+        <td class="amount-cell">${money(o.total)}</td>
+        <td>${payBadge(o)}</td>
+        <td class="small-text muted">${o.paystackTxn ? esc(o.paystackTxn) : '–'}</td>
+        <td class="small-text muted">${fmtDate(o.createdAt)}</td>
+        <td>${actions(o)}</td>
+      </tr>`).join('') : `<tr><td colspan="8"><div class="empty-state"><i class="fas fa-credit-card"></i><h3>No payments found</h3><p>Try a wider date range or different filters.</p></div></td></tr>`;
+    document.getElementById('pageInfo').textContent = `${list.length} payment${list.length !== 1 ? 's' : ''} · ${money(list.filter(o => o.paymentStatus === 'paid').reduce((s, o) => s + o.total, 0))} received in this view`;
+    document.getElementById('pager').innerHTML = pages > 1 ? `
+      <button class="page-btn" data-page="${page - 1}" ${page === 1 ? 'disabled' : ''}><i class="fas fa-chevron-left"></i></button>
+      <button class="page-btn active">${page} / ${pages}</button>
+      <button class="page-btn" data-page="${page + 1}" ${page === pages ? 'disabled' : ''}><i class="fas fa-chevron-right"></i></button>` : '';
+  }
+
+  async function load() {
+    const from = document.getElementById('from').value, to = document.getElementById('to').value;
+    const qs = `from=${from}&to=${to}`;
+    document.getElementById('csvBtn').href = `${csvBase}?${qs}`;
+    const data = await api(`/admin/api/payments?${qs}`);
+    orders = data.orders; range = data.range;
+    const s = data.summary;
+    document.getElementById('kReceived').textContent = money(s.received);
+    document.getElementById('kReceivedSub').textContent = `${money(s.online.amount)} online · ${money(s.cashCollected.amount)} cash`;
+    document.getElementById('kCashDue').textContent = money(s.cashDue.amount);
+    document.getElementById('kCashDueSub').textContent = `${s.cashDue.count} cash order${s.cashDue.count !== 1 ? 's' : ''} not marked as collected`;
+    document.getElementById('kPending').textContent = money(s.pending.amount);
+    document.getElementById('kPendingSub').textContent = `${s.pending.count} pending · ${s.failed.count} failed`;
+    document.getElementById('kRefunded').textContent = money(s.refunded.amount);
+    document.getElementById('kRefundedSub').textContent = `${s.refunded.count} refund${s.refunded.count !== 1 ? 's' : ''}`;
+    render();
+  }
+
+  const tbody = document.getElementById('payBody');
+  tbody.addEventListener('click', async e => {
+    const v = e.target.closest('[data-verify]'), c = e.target.closest('[data-cash]'), r = e.target.closest('[data-refund]');
+    try {
+      if (v) {
+        v.disabled = true; v.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+        const res = await api(`/admin/api/payments/${v.dataset.verify}/verify`, { method: 'POST' });
+        toast(res.changed ? `Updated: ${res.order.paymentStatusLabel}` : `No change from Paystack: still ${res.order.paymentStatusLabel.toLowerCase()}`);
+        load();
+      }
+      if (c) {
+        const o = orders.find(x => x.number === Number(c.dataset.cash));
+        dialog({ title: 'Record cash payment', submit: 'Cash received', body: `<p style="font-size:.9rem">Confirm you've received <strong>${money(o.total)}</strong> cash for ${esc(o.reference)} (${esc(o.customerName)})?</p>`,
+          onSubmit: async () => { await api(`/admin/api/orders/${o.number}`, { method: 'PATCH', body: { cashCollected: true } }); toast('Cash recorded'); load(); } });
+      }
+      if (r) {
+        const o = orders.find(x => x.number === Number(r.dataset.refund));
+        dialog({ title: 'Refund payment?', submit: `Refund ${money(o.total)}`, danger: true,
+          body: `<p style="font-size:.9rem;margin-bottom:10px">Send <strong>${money(o.total)}</strong> back to ${esc(o.customerName)} through Paystack for ${esc(o.reference)}.</p>
+                 <p class="small-text muted">${o.status === 'completed' ? 'The order stays marked as completed.' : 'The order will also be cancelled and its items returned to stock.'} Refunds usually reach the customer in 3–10 working days and can't be undone.</p>`,
+          onSubmit: async () => { await api(`/admin/api/payments/${o.number}/refund`, { method: 'POST' }); toast('Refund sent to Paystack'); load(); } });
+      }
+    } catch (err) { toast(err.message); load(); }
+  });
+
+  document.getElementById('pager').addEventListener('click', e => { const b = e.target.closest('[data-page]'); if (b && !b.disabled) { page = Number(b.dataset.page); render(); } });
+  ['search', 'methodFilter', 'statusFilter'].forEach(id => document.getElementById(id).addEventListener(id === 'search' ? 'input' : 'change', () => { page = 1; render(); }));
+  document.getElementById('rangeBar').addEventListener('click', e => {
+    const b = e.target.closest('[data-days]'); if (!b) return;
+    document.querySelectorAll('#rangeBar [data-days]').forEach(x => x.classList.toggle('active', x === b));
+    setDays(Number(b.dataset.days)); page = 1; load().catch(err => toast(err.message));
+  });
+  ['from', 'to'].forEach(id => document.getElementById(id).addEventListener('change', () => {
+    document.querySelectorAll('#rangeBar [data-days]').forEach(x => x.classList.remove('active'));
+    page = 1; load().catch(err => toast(err.message));
+  }));
+
+  setDays(30);
+  load().catch(e => toast(e.message));
+})();
+</script>
+{% endblock %}

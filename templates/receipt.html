@@ -1,0 +1,198 @@
+{% extends "base.html" %}
+{% block title %}Order {{ order.reference }} | Smashed GH{% endblock %}
+
+{% block content %}
+{% set online = order.paymentMethod != 'cash' %}
+{% set paid = order.paymentStatus == 'paid' %}
+{% set awaiting_payment = online and not paid %}
+{% if order.fulfilment == 'delivery' %}
+  {% set steps = [('received', 'Received', 'fa-receipt'), ('preparing', 'Preparing', 'fa-fire'), ('out_for_delivery', 'On the way', 'fa-motorcycle'), ('completed', 'Delivered', 'fa-check')] %}
+{% else %}
+  {% set steps = [('received', 'Received', 'fa-receipt'), ('preparing', 'Preparing', 'fa-fire'), ('ready', 'Ready', 'fa-bell'), ('completed', 'Collected', 'fa-check')] %}
+{% endif %}
+{% set step_keys = steps | map(attribute=0) | list %}
+{% set current = step_keys.index(order.status) if order.status in step_keys else (2 if order.status in ('ready', 'out_for_delivery') else 0) %}
+
+<div class="container receipt-wrap">
+  <div class="receipt-actions">
+    <a href="{{ url_for('menu_page') }}" class="back-link" style="margin:0"><i class="fas fa-arrow-left"></i> Back to menu</a>
+    <div class="group">
+      <button class="btn btn-outline btn-small" onclick="window.print()"><i class="fas fa-print"></i> Print</button>
+      <button class="btn btn-outline btn-small" id="shareBtn"><i class="fas fa-share-alt"></i> Share</button>
+    </div>
+  </div>
+
+  <article class="receipt-card">
+    <header class="receipt-header">
+      {% if order.status == 'cancelled' %}
+        <div class="status-icon bad"><i class="fas fa-ban"></i></div>
+        <h1>Order cancelled</h1>
+        <p>This order was cancelled. If you paid, contact us and we'll sort it out.</p>
+      {% elif order.paymentStatus == 'failed' %}
+        <div class="status-icon bad"><i class="fas fa-times"></i></div>
+        <h1>Payment didn't go through</h1>
+        <p>Your order is saved, but we couldn't confirm payment. You can try again below.</p>
+      {% elif awaiting_payment %}
+        <div class="status-icon wait"><i class="fas fa-clock"></i></div>
+        <h1>Waiting for payment</h1>
+        <p>Approve the prompt on your phone, or finish paying below. This page updates by itself.</p>
+      {% elif order.status == 'completed' %}
+        <div class="status-icon ok"><i class="fas fa-check-double"></i></div>
+        <h1>Enjoy your meal</h1>
+        <p>Your order is complete. Thanks for eating with us, {{ order.customerName.split(' ')[0] }}.</p>
+      {% else %}
+        <div class="status-icon ok"><i class="fas fa-check"></i></div>
+        <h1>{{ 'Payment received' if online else 'Order confirmed' }}</h1>
+        <p>Thank you, {{ order.customerName.split(' ')[0] }}. {{ 'We\'re on it.' if order.status != 'received' else 'The kitchen has your order.' }}</p>
+      {% endif %}
+      <div class="order-ref">
+        <span id="orderRef">{{ order.reference }}</span>
+        <button id="copyRef" aria-label="Copy order reference" title="Copy"><i class="far fa-copy"></i></button>
+      </div>
+    </header>
+
+    <div class="receipt-body">
+      {% if order.status == 'cancelled' %}
+        <div class="cancelled-banner"><i class="fas fa-ban"></i> Cancelled</div>
+      {% elif not awaiting_payment %}
+        <div class="tracker" aria-label="Order progress">
+          <div class="fill" style="width: {{ (current / (steps|length - 1)) * 84 }}%"></div>
+          {% for key, label, icon in steps %}
+            <div class="step {{ 'done' if loop.index0 < current else ('current' if loop.index0 == current else '') }}">
+              <div class="dot"><i class="fas {{ icon }}"></i></div><span>{{ label }}</span>
+            </div>
+          {% endfor %}
+        </div>
+      {% endif %}
+
+      {% if awaiting_payment and order.status != 'cancelled' %}
+        <div class="alert alert-info retry-pay" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+          <span><strong>{{ order.total | money }}</strong> still to pay by {{ payment_methods[order.paymentMethod][0] }}.</span>
+          {% if order.paymentMethod == 'momo' %}<a class="btn btn-primary btn-small" href="{{ url_for('pay_page', reference=order.reference) }}">Pay now</a>{% else %}<button class="btn btn-primary btn-small" id="retryPay">Pay now</button>{% endif %}
+        </div>
+      {% endif %}
+
+      <div class="meta-grid">
+        <div class="meta-block">
+          <h4>Order details</h4>
+          <div class="meta-row"><span class="label">Order no.</span><span class="value">#{{ order.number }}</span></div>
+          <div class="meta-row"><span class="label">Placed</span><span class="value">{{ order.createdAt | dt }}</span></div>
+          <div class="meta-row"><span class="label">Fulfilment</span><span class="value">{{ order.fulfilment | title }}</span></div>
+          <div class="meta-row"><span class="label">Status</span><span class="value">
+            <span class="status-badge {{ 'status-failed' if order.status == 'cancelled' else ('status-paid' if order.status == 'completed' else 'status-progress') }}">{{ order.statusLabel }}</span>
+          </span></div>
+        </div>
+        <div class="meta-block">
+          <h4>Customer</h4>
+          <div class="meta-row"><span class="label">Name</span><span class="value">{{ order.customerName }}</span></div>
+          <div class="meta-row"><span class="label">Phone</span><span class="value">{{ order.phone }}</span></div>
+          {% if order.email %}<div class="meta-row"><span class="label">Email</span><span class="value">{{ order.email }}</span></div>{% endif %}
+          <div class="meta-row"><span class="label">Payment</span><span class="value">
+            <span class="status-badge {{ 'status-paid' if paid else ('status-failed' if order.paymentStatus == 'failed' else 'status-pending') }}">{{ order.paymentStatusLabel }}</span>
+          </span></div>
+        </div>
+      </div>
+
+      <section class="items-section">
+        <h3>Items ordered</h3>
+        {% for item in order['items'] %}
+        <div class="receipt-item">
+          <img src="{{ item.image }}" alt="">
+          <div class="info"><div class="name">{{ item.name }}</div><div class="qty">{{ item.quantity }} × {{ item.price | money }}</div></div>
+          <div class="price">{{ (item.price * item.quantity) | money }}</div>
+        </div>
+        {% endfor %}
+      </section>
+
+      <div class="totals">
+        <div class="summary-row"><span>Subtotal</span><span>{{ order.subtotal | money }}</span></div>
+        {% if order.discount %}<div class="summary-row discount"><span>Discount{% if order.promoCode %} ({{ order.promoCode }}){% endif %}</span><span>−{{ order.discount | money }}</span></div>{% endif %}
+        {% if order.fulfilment == 'delivery' %}<div class="summary-row"><span>Delivery</span><span>{{ 'FREE' if order.deliveryFee == 0 else order.deliveryFee | money }}</span></div>{% endif %}
+        <div class="summary-row total"><span>{{ 'Total paid' if paid else 'Total' }}</span><span>{{ order.total | money }}</span></div>
+      </div>
+
+      <div class="info-box">
+        <div class="pay-icon"><i class="fas {{ 'fa-motorcycle' if order.fulfilment == 'delivery' else 'fa-store' }}"></i></div>
+        <div>
+          {% if order.fulfilment == 'delivery' %}
+            <h4>Delivery to</h4>
+            <div class="detail">{{ order.address }}, {{ order.area }}</div>
+            {% if order.landmark %}<div class="detail"><strong>Landmark:</strong> {{ order.landmark }}</div>{% endif %}
+            {% if order.instructions %}<div class="detail"><strong>Instructions:</strong> {{ order.instructions }}</div>{% endif %}
+            <div class="detail muted"><i class="fas fa-clock"></i> Usually 30–45 minutes once preparing</div>
+          {% else %}
+            <h4>Pickup from</h4>
+            <div class="detail">Smashed GH Kitchen, {{ shop.address }}</div>
+            <div class="detail muted"><i class="fas fa-info-circle"></i> Show your order reference at the counter.</div>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="info-box payment-line">
+        <div style="display:flex;gap:16px;align-items:center;">
+          <div class="pay-icon"><i class="fas {{ payment_methods[order.paymentMethod][1] }}"></i></div>
+          <div><h4 style="margin:0">{{ payment_methods[order.paymentMethod][0] }}</h4>
+            <div class="detail muted">{{ 'Secured by Paystack' if online else 'Have ' ~ (order.total | money) ~ ' ready on ' ~ ('delivery' if order.fulfilment == 'delivery' else 'pickup') }}</div></div>
+        </div>
+        <span class="status-badge {{ 'status-paid' if paid else ('status-failed' if order.paymentStatus == 'failed' else 'status-pending') }}">{{ order.paymentStatusLabel }}</span>
+      </div>
+    </div>
+
+    <footer class="receipt-footer">
+      <div class="thanks">Thanks for ordering from Smashed GH.</div>
+      <div class="support">Questions about your order? <a href="{{ url_for('contact_page') }}">Contact us</a> or call <a href="tel:{{ shop.phone_link }}">{{ shop.phone }}</a></div>
+      <div class="footer-buttons">
+        <a href="{{ url_for('menu_page') }}" class="btn btn-primary">Order again</a>
+        <a href="https://wa.me/{{ shop.whatsapp }}?text={{ ('Hi Smashed GH! I have a question about my order ' ~ order.reference) | urlencode }}" target="_blank" rel="noopener" class="btn btn-whatsapp"><i class="fab fa-whatsapp"></i> WhatsApp us</a>
+      </div>
+      {% if order.status not in ('completed', 'cancelled') %}
+      <p class="live-note">This page updates by itself as your order moves along.</p>
+      {% endif %}
+    </footer>
+  </article>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  (function () {
+    const { api, toast, recentOrders } = window.Smashed;
+    const ref = {{ order.reference | tojson }};
+    const snapshot = {{ [order.status, order.paymentStatus] | tojson }};
+    recentOrders.add(ref, {{ order.total | tojson }});
+
+    document.getElementById('copyRef').addEventListener('click', () => {
+      navigator.clipboard?.writeText(ref).then(() => toast('Order reference copied'));
+    });
+    document.getElementById('shareBtn').addEventListener('click', () => {
+      const data = { title: 'My Smashed GH order', text: `Track my Smashed GH order ${ref}`, url: location.href };
+      if (navigator.share) navigator.share(data).catch(() => {});
+      else navigator.clipboard?.writeText(location.href).then(() => toast('Link copied to clipboard'));
+    });
+
+    const retry = document.getElementById('retryPay');
+    if (retry) retry.addEventListener('click', async () => {
+      retry.disabled = true;
+      retry.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Opening…';
+      try {
+        const res = await api(`/api/orders/${encodeURIComponent(ref)}/pay`, { method: 'POST' });
+        location.href = res.paymentUrl;
+      } catch (err) {
+        toast(err.message);
+        retry.disabled = false;
+        retry.innerHTML = 'Pay now';
+      }
+    });
+
+    // Live updates: reload when the kitchen changes the status or payment lands
+    if (!['completed', 'cancelled'].includes(snapshot[0])) {
+      setInterval(async () => {
+        try {
+          const { order } = await api(`/api/orders/${encodeURIComponent(ref)}`);
+          if (order.status !== snapshot[0] || order.paymentStatus !== snapshot[1]) location.reload();
+        } catch { /* offline: try again next tick */ }
+      }, 15000);
+    }
+  })();
+</script>
+{% endblock %}

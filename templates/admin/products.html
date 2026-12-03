@@ -1,0 +1,143 @@
+{% extends "admin/_layout.html" %}
+{% block title %}Products{% endblock %}
+{% block page_title %}Products{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Products</h1>
+    <p>Everything on your menu. Switch an item off to show it as "Sold out" straight away.</p>
+  </div>
+  <div class="header-actions">
+    <a class="btn btn-outline btn-sm" href="{{ url_for('menu_page') }}" target="_blank" rel="noopener"><i class="fas fa-external-link-alt"></i> View menu</a>
+    <button class="btn btn-primary btn-sm" id="addBtn"><i class="fas fa-plus"></i> Add Product</button>
+  </div>
+</div>
+
+<div class="filter-bar">
+  <div class="search-box"><i class="fas fa-search"></i><input type="text" id="search" placeholder="Search products..."></div>
+  <div class="filter-divider"></div>
+  <select class="filter-select" id="catFilter" aria-label="Category"><option value="all">All categories</option></select>
+</div>
+
+<div class="table-card">
+  <div class="table-wrapper">
+    <table>
+      <thead><tr><th>Item</th><th>Category</th><th>Price</th><th>Stock</th><th>On sale</th><th>Actions</th></tr></thead>
+      <tbody id="productBody"><tr><td colspan="6" class="muted">Loading…</td></tr></tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const { api, toast, money, esc, dialog } = window.Admin;
+  const body = document.getElementById('productBody');
+  let menu = [], categories = [];
+
+  function stockPill(p) {
+    if (!p.track_stock) return '<span class="pill">Not tracked</span>';
+    if (p.stock <= 0) return '<span class="pill bad">Out of stock</span>';
+    if (p.stock <= p.low_stock) return `<span class="pill warn">${p.stock} left</span>`;
+    return `<span class="pill ok">${p.stock} in stock</span>`;
+  }
+
+  function render() {
+    const q = document.getElementById('search').value.trim().toLowerCase();
+    const cat = document.getElementById('catFilter').value;
+    const list = menu.filter(m => (cat === 'all' || m.category === cat) && (!q || (m.name + ' ' + m.description).toLowerCase().includes(q)));
+    body.innerHTML = list.length ? list.map(m => `
+      <tr class="product-row">
+        <td><div class="customer-cell"><img src="${esc(m.image)}" alt="" onerror="this.style.visibility='hidden'">
+          <div class="customer-info"><div class="name">${esc(m.name)} ${m.badge ? `<span class="pill">${esc(m.badge)}</span>` : ''}</div>
+          <div class="phone" style="max-width:320px;overflow:hidden;text-overflow:ellipsis">${esc(m.description)}</div></div></div></td>
+        <td>${esc(m.categoryLabel)}</td>
+        <td class="amount-cell">${money(m.price)}</td>
+        <td>${stockPill(m)}</td>
+        <td><label class="switch" title="${m.enabled ? 'On sale' : 'Switched off'}"><input type="checkbox" data-toggle="${m.id}" ${m.enabled ? 'checked' : ''}><span></span></label></td>
+        <td><div class="actions-cell">
+          <button class="icon-btn" data-edit="${m.id}" title="Edit"><i class="fas fa-pen"></i></button>
+          <button class="icon-btn danger" data-delete="${m.id}" title="Delete"><i class="fas fa-trash"></i></button>
+        </div></td>
+      </tr>`).join('') : `<tr><td colspan="6"><div class="empty-state"><i class="fas fa-utensils"></i><h3>No products found</h3><p>Try another search, or add a product.</p></div></td></tr>`;
+  }
+
+  async function load() {
+    const data = await api('/admin/api/menu');
+    menu = data.menu; categories = data.categories;
+    const sel = document.getElementById('catFilter');
+    const keep = sel.value;
+    sel.innerHTML = '<option value="all">All categories</option>' + categories.map(c => `<option value="${esc(c.key)}">${esc(c.label)}${c.active ? '' : ' (hidden)'}</option>`).join('');
+    sel.value = [...sel.options].some(o => o.value === keep) ? keep : 'all';
+    render();
+  }
+
+  function productForm(p) {
+    p = p || { name: '', description: '', price: '', category: categories[0]?.key, image: '', badge: '', featured: false, bestseller: false, enabled: true };
+    return `
+      <div class="field"><label>Name</label><input name="name" maxlength="80" value="${esc(p.name)}" required></div>
+      <div class="field"><label>Description</label><textarea name="description" maxlength="300">${esc(p.description)}</textarea></div>
+      <div class="field-row">
+        <div class="field"><label>Price (GH₵)</label><input name="price" type="number" step="0.01" min="0.01" value="${esc(p.price)}" required></div>
+        <div class="field"><label>Category</label><select name="category">${categories.map(c => `<option value="${esc(c.key)}" ${c.key === p.category ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}</select></div>
+      </div>
+      <div class="field"><label>Photo URL</label><input name="image" maxlength="500" placeholder="https://…" value="${esc(p.image)}">
+        <div class="hint">Paste a link to the photo (e.g. from Unsplash or your Instagram/CDN).</div></div>
+      <div class="field"><label>Badge <span class="muted">(optional, e.g. "Spicy", "New")</span></label><input name="badge" maxlength="24" value="${esc(p.badge || '')}"></div>
+      <div class="check-row">
+        <label><input type="checkbox" name="available" ${p.enabled ? 'checked' : ''}> On sale</label>
+        <label><input type="checkbox" name="featured" ${p.featured ? 'checked' : ''}> Featured</label>
+        <label><input type="checkbox" name="bestseller" ${p.bestseller ? 'checked' : ''}> Best seller</label>
+      </div>`;
+  }
+
+  const read = f => ({
+    name: f.name.value, description: f.description.value, price: f.price.value, category: f.category.value,
+    image: f.image.value, badge: f.badge.value, available: f.available.checked, featured: f.featured.checked, bestseller: f.bestseller.checked,
+  });
+
+  document.getElementById('addBtn').addEventListener('click', () => {
+    if (!categories.length) return toast('Add a category first (Categories page).');
+    dialog({ title: 'Add product', body: productForm(), submit: 'Add product', onSubmit: async f => {
+      await api('/admin/api/products', { method: 'POST', body: read(f) });
+      toast(`${f.name.value} added to the menu`); load();
+    } });
+  });
+
+  body.addEventListener('click', e => {
+    const edit = e.target.closest('[data-edit]');
+    const del = e.target.closest('[data-delete]');
+    if (edit) {
+      const p = menu.find(m => m.id === Number(edit.dataset.edit));
+      dialog({ title: `Edit ${p.name}`, body: productForm(p), onSubmit: async f => {
+        await api(`/admin/api/products/${p.id}`, { method: 'PATCH', body: read(f) });
+        toast('Product saved'); load();
+      } });
+    }
+    if (del) {
+      const p = menu.find(m => m.id === Number(del.dataset.delete));
+      dialog({ title: 'Delete product?', submit: 'Delete', danger: true,
+        body: `<p style="font-size:.9rem">Remove <strong>${esc(p.name)}</strong> from the menu? Past orders and reports keep their record of it.</p>`,
+        onSubmit: async () => { await api(`/admin/api/products/${p.id}`, { method: 'DELETE' }); toast(`${p.name} deleted`); load(); } });
+    }
+  });
+
+  body.addEventListener('change', async e => {
+    const box = e.target.closest('[data-toggle]');
+    if (!box) return;
+    const p = menu.find(m => m.id === Number(box.dataset.toggle));
+    try {
+      await api(`/admin/api/products/${p.id}`, { method: 'PATCH', body: { available: box.checked } });
+      toast(box.checked ? `${p.name} is back on the menu` : `${p.name} switched off (shows as sold out)`);
+      load();
+    } catch (err) { box.checked = !box.checked; toast(err.message); }
+  });
+
+  document.getElementById('search').addEventListener('input', render);
+  document.getElementById('catFilter').addEventListener('change', render);
+  load().catch(e => toast(e.message));
+})();
+</script>
+{% endblock %}

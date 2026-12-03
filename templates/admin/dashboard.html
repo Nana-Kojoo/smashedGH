@@ -1,0 +1,198 @@
+{% extends "admin/_layout.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block page_title %}Dashboard{% endblock %}
+{% block head %}<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>{% endblock %}
+
+{% block topbar_extra %}
+<form class="topbar-search" action="{{ url_for('admin_orders') }}" method="get">
+  <i class="fas fa-search"></i>
+  <input type="text" name="q" placeholder="Search orders, customers..." aria-label="Search orders">
+</form>
+{% endblock %}
+
+{% block content %}
+<div class="welcome-banner">
+  <div class="welcome-text">
+    <h2>Today at Smashed GH</h2>
+    <p id="welcomeLine">&nbsp;</p>
+  </div>
+  <div class="welcome-actions">
+    <a href="{{ url_for('admin_orders') }}" class="btn btn-primary"><i class="fas fa-receipt"></i> View Orders</a>
+    <a href="{{ url_for('admin_products') }}" class="btn btn-ghost"><i class="fas fa-utensils"></i> Menu availability</a>
+  </div>
+</div>
+
+<div class="stats-grid">
+  <div class="stat-card">
+    <div class="stat-card-header"><div class="stat-icon orange"><i class="fas fa-shopping-bag"></i></div><span class="stat-trend" id="trendOrders"></span></div>
+    <div class="stat-value" id="statOrders">–</div>
+    <div class="stat-label" id="labelOrders">Orders</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-card-header"><div class="stat-icon green"><i class="fas fa-money-bill-wave"></i></div><span class="stat-trend" id="trendRevenue"></span></div>
+    <div class="stat-value" id="statRevenue">–</div>
+    <div class="stat-label" id="labelRevenue">Revenue</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-card-header"><div class="stat-icon blue"><i class="fas fa-clock"></i></div></div>
+    <div class="stat-value" id="statPending">–</div>
+    <div class="stat-label">Orders in progress</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-card-header"><div class="stat-icon purple"><i class="fas fa-chart-line"></i></div><span class="stat-trend" id="trendAvg"></span></div>
+    <div class="stat-value" id="statAvg">–</div>
+    <div class="stat-label">Avg. Order Value</div>
+  </div>
+</div>
+
+<div class="dashboard-grid">
+  <div class="card">
+    <div class="card-header">
+      <h3>Sales Overview</h3>
+      <div class="card-header-actions">
+        <button class="card-filter active" data-range="7d">7 days</button>
+        <button class="card-filter" data-range="30d">30 days</button>
+        <button class="card-filter" data-range="90d">90 days</button>
+      </div>
+    </div>
+    <div class="card-body"><div class="chart-container"><canvas id="salesChart"></canvas></div></div>
+  </div>
+
+  <div class="card">
+    <div class="card-header"><h3>Best Selling Products</h3><a href="{{ url_for('admin_products') }}" class="view-all-link">Menu</a></div>
+    <div class="card-body"><div class="bestseller-list" id="bestsellerList"></div></div>
+  </div>
+</div>
+
+<div class="dashboard-grid-2">
+  <div class="card">
+    <div class="card-header"><h3>Recent Orders</h3><a href="{{ url_for('admin_orders') }}" class="view-all-link">View all orders →</a></div>
+    <div class="table-wrapper">
+      <table>
+        <thead><tr><th>Order</th><th>Customer</th><th>Total</th><th>Status</th></tr></thead>
+        <tbody id="recentOrdersBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header"><h3>Notifications</h3><a href="{{ url_for('admin_messages') }}" class="view-all-link">Messages</a></div>
+    <div class="card-body" style="padding-top: 8px;"><div class="notif-list" id="notifList"></div></div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header"><h3>Quick Actions</h3></div>
+  <div class="card-body">
+    <div class="quick-actions-grid">
+      <a href="{{ url_for('admin_orders') }}?status=received" class="quick-action-btn"><i class="fas fa-inbox"></i> New orders to accept</a>
+      <a href="{{ url_for('admin_products') }}" class="quick-action-btn"><i class="fas fa-ban"></i> Mark items sold out</a>
+      <a href="{{ url_for('admin_orders_csv') }}" class="quick-action-btn"><i class="fas fa-file-export"></i> Export orders (CSV)</a>
+      <a href="{{ url_for('menu_page') }}" target="_blank" rel="noopener" class="quick-action-btn"><i class="fas fa-phone"></i> Take a phone order</a>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const { api, money, esc, initials, ago, toast, onNewOrder } = window.Admin;
+  const STATUS_CLASS = { received: 'status-received', confirmed: 'status-confirmed', preparing: 'status-preparing', ready: 'status-ready', out_for_delivery: 'status-out-for-delivery', completed: 'status-completed', cancelled: 'status-cancelled' };
+  const ordersUrl = {{ url_for('admin_orders') | tojson }};
+  let range = '7d';
+  let chart;
+
+  function trend(el, value) {
+    if (value === null || value === undefined) { el.className = 'stat-trend'; el.textContent = ''; el.hidden = true; return; }
+    el.hidden = false;
+    const up = value >= 0;
+    el.className = `stat-trend ${value === 0 ? 'flat' : up ? 'up' : 'down'}`;
+    el.innerHTML = `<i class="fas fa-arrow-${up ? 'up' : 'down'}"></i> ${Math.abs(value)}%`;
+  }
+
+  function renderChart(c) {
+    if (typeof Chart === 'undefined') return;
+    const ctx = document.getElementById('salesChart').getContext('2d');
+    if (chart) chart.destroy();
+    const gradient = ctx.createLinearGradient(0, 0, 0, 280);
+    gradient.addColorStop(0, 'rgba(255,107,44,0.25)');
+    gradient.addColorStop(1, 'rgba(255,107,44,0.01)');
+    chart = new Chart(ctx, {
+      type: 'line',
+      data: { labels: c.labels, datasets: [{ label: 'Revenue (GH₵)', data: c.values, borderColor: '#FF6B2C', backgroundColor: gradient, borderWidth: 2.5, fill: true, tension: 0.4, pointBackgroundColor: '#FF6B2C', pointBorderColor: '#FFFFFF', pointBorderWidth: 2, pointRadius: 4, pointHoverRadius: 6 }] },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { display: false }, tooltip: { backgroundColor: '#1A1A1A', padding: 12, cornerRadius: 8, displayColors: false, callbacks: { label: ctx => money(ctx.parsed.y) } } },
+        scales: {
+          x: { grid: { display: false }, ticks: { color: '#999', font: { size: 11, family: 'Inter' } } },
+          y: { beginAtZero: true, grid: { color: 'rgba(0,0,0,0.04)' }, ticks: { color: '#999', font: { size: 11, family: 'Inter' }, callback: v => v >= 1000 ? 'GH₵' + (v / 1000).toFixed(1) + 'k' : 'GH₵' + v } },
+        },
+        interaction: { intersect: false, mode: 'index' },
+      },
+    });
+  }
+
+  async function load() {
+    try {
+      const d = await api(`/admin/api/dashboard?range=${range}`);
+      const s = d.stats;
+      const period = `last ${d.days} days`;
+      document.getElementById('statOrders').textContent = s.orders;
+      document.getElementById('labelOrders').textContent = `Orders (${period})`;
+      document.getElementById('statRevenue').textContent = money(s.revenue);
+      document.getElementById('labelRevenue').textContent = `Revenue (${period})`;
+      document.getElementById('statPending').textContent = s.pending;
+      document.getElementById('statAvg').textContent = money(s.avgOrder);
+      trend(document.getElementById('trendOrders'), s.ordersTrend);
+      trend(document.getElementById('trendRevenue'), s.revenueTrend);
+      trend(document.getElementById('trendAvg'), s.avgTrend);
+
+      const newCount = s.newOrders;
+      document.getElementById('welcomeLine').innerHTML = s.pending
+        ? `<strong>${s.pending} order${s.pending !== 1 ? 's' : ''}</strong> in progress${newCount ? `, ${newCount} waiting to be accepted` : ''}.`
+        : `No orders waiting right now.`;
+
+      renderChart(d.chart);
+
+      document.getElementById('bestsellerList').innerHTML = d.bestSellers.length ? d.bestSellers.map((b, i) => `
+        <div class="bestseller-item">
+          <div class="bestseller-rank ${i === 0 ? 'top' : ''}">${i + 1}</div>
+          <img src="${esc(b.image)}" alt="" class="bestseller-img" loading="lazy">
+          <div class="bestseller-info"><div class="name">${esc(b.name)}</div><div class="sales">${b.sold} sold</div></div>
+          <div class="bestseller-revenue">${money(b.revenue)}</div>
+        </div>`).join('') : '<p style="color:#999;font-size:.85rem;">No sales in this period yet.</p>';
+
+      document.getElementById('recentOrdersBody').innerHTML = d.recentOrders.length ? d.recentOrders.map(o => `
+        <tr data-ref="${esc(o.reference)}" style="cursor:pointer">
+          <td><span class="order-ref">${esc(o.reference)}</span></td>
+          <td><div class="customer-cell"><div class="customer-avatar">${esc(initials(o.customerName))}</div><span>${esc(o.customerName)}</span></div></td>
+          <td><strong>${money(o.total)}</strong></td>
+          <td><span class="status-badge ${STATUS_CLASS[o.status] || 'status-pending'}">${esc(o.statusLabel)}</span></td>
+        </tr>`).join('') : '<tr><td colspan="4" style="color:#999;">No orders yet. They\'ll appear here as soon as customers order.</td></tr>';
+
+      document.getElementById('notifList').innerHTML = d.notifications.length ? d.notifications.map(n => `
+        <div class="notif-item">
+          <div class="notif-icon ${n.type}"><i class="fas ${n.icon}"></i></div>
+          <div class="notif-content"><p><strong>${esc(n.title)}</strong></p><p>${esc(n.message)}</p>${n.at ? `<span class="time">${ago(n.at)}</span>` : ''}</div>
+          ${n.unread ? '<div class="notif-unread"></div>' : ''}
+        </div>`).join('') : '<p style="color:#999;font-size:.85rem;">Nothing new.</p>';
+    } catch (e) { if (e.message !== 'Signed out') toast(e.message); }
+  }
+
+  document.querySelectorAll('.card-filter').forEach(btn => btn.addEventListener('click', () => {
+    document.querySelectorAll('.card-filter').forEach(b => b.classList.toggle('active', b === btn));
+    range = btn.dataset.range;
+    load();
+  }));
+  document.getElementById('recentOrdersBody').addEventListener('click', e => {
+    const row = e.target.closest('tr[data-ref]');
+    if (row) location.href = `${ordersUrl}?q=${encodeURIComponent(row.dataset.ref)}`;
+  });
+
+  onNewOrder(load);
+  load();
+  setInterval(load, 60000);
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,138 @@
+{% extends "admin/_layout.html" %}
+{% block title %}Inventory{% endblock %}
+{% block page_title %}Inventory{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Inventory</h1>
+    <p>Track stock for the items you want to count. Tracked items sell out by themselves at zero.</p>
+  </div>
+</div>
+
+<div class="summary-grid">
+  <div class="summary-card" data-filter="tracked"><div class="summary-icon orange"><i class="fas fa-boxes"></i></div>
+    <div class="summary-info"><div class="value" id="sTracked">0</div><div class="label">Items tracked</div></div></div>
+  <div class="summary-card" data-filter="low"><div class="summary-icon" style="background:#FFF8E1;color:#F57C00;"><i class="fas fa-exclamation-triangle"></i></div>
+    <div class="summary-info"><div class="value" id="sLow">0</div><div class="label">Low stock</div></div></div>
+  <div class="summary-card" data-filter="out"><div class="summary-icon" style="background:#FDECEA;color:#C62828;"><i class="fas fa-box-open"></i></div>
+    <div class="summary-info"><div class="value" id="sOut">0</div><div class="label">Out of stock</div></div></div>
+  <div class="summary-card" data-filter="all"><div class="summary-icon green"><i class="fas fa-coins"></i></div>
+    <div class="summary-info"><div class="value" id="sValue">0</div><div class="label" id="sUnits">Stock at menu price</div></div></div>
+</div>
+
+<div class="status-tabs" id="tabs">
+  <button class="status-tab active" data-filter="all">All items</button>
+  <button class="status-tab" data-filter="tracked">Tracked</button>
+  <button class="status-tab" data-filter="low">Low stock</button>
+  <button class="status-tab" data-filter="out">Out of stock</button>
+  <button class="status-tab" data-filter="untracked">Not tracked</button>
+</div>
+
+<div>
+  <div class="table-card" style="margin-bottom:20px">
+    <div class="table-wrapper">
+      <table>
+        <thead><tr><th>Item</th><th>Track</th><th>In stock</th><th>Alert below</th><th>Status</th><th>Actions</th></tr></thead>
+        <tbody id="invBody"><tr><td colspan="6" class="muted">Loading…</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="section-card">
+    <div class="head"><div><h3>Stock activity</h3><p>Restocks, counts, and what orders used</p></div></div>
+    <div class="body" id="log" style="max-height:420px;overflow:auto;padding-top:6px;display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:0 24px"></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const { api, toast, money, esc, ago, dialog } = window.Admin;
+  let products = [], filter = 'all';
+
+  const status = p => !p.track_stock ? ['', 'Not tracked'] : p.stock <= 0 ? ['bad', 'Out of stock'] : p.stock <= p.low_stock ? ['warn', 'Low stock'] : ['ok', 'In stock'];
+  const matches = p => ({
+    all: true, tracked: p.track_stock, untracked: !p.track_stock,
+    low: p.track_stock && p.stock > 0 && p.stock <= p.low_stock, out: p.track_stock && p.stock <= 0,
+  })[filter];
+
+  function render(data) {
+    if (data) {
+      products = data.products;
+      const s = data.summary;
+      document.getElementById('sTracked').textContent = s.tracked;
+      document.getElementById('sLow').textContent = s.low;
+      document.getElementById('sOut').textContent = s.out;
+      document.getElementById('sValue').textContent = money(s.value);
+      document.getElementById('sUnits').textContent = `${s.units} units at menu price`;
+      document.getElementById('log').innerHTML = data.log.length ? data.log.map(l => `
+        <div class="notif-item">
+          <div class="notif-icon ${l.change > 0 ? 'payment' : 'order'}"><i class="fas ${l.change > 0 ? 'fa-arrow-up' : 'fa-arrow-down'}"></i></div>
+          <div class="notif-content"><p><strong>${esc(l.name || 'Deleted item')}</strong> ${l.change > 0 ? '+' : ''}${l.change} → ${l.stock_after}</p>
+            <p>${esc(l.reason)}${l.order_ref ? ` · ${esc(l.order_ref)}` : ''}</p><span class="time">${ago(l.at)}</span></div>
+        </div>`).join('') : '<p class="muted small-text">No stock changes yet. Turn on tracking for an item and restock it to get started.</p>';
+    }
+    document.querySelectorAll('#tabs .status-tab').forEach(t => t.classList.toggle('active', t.dataset.filter === filter));
+    const list = products.filter(matches);
+    document.getElementById('invBody').innerHTML = list.length ? list.map(p => {
+      const [cls, label] = status(p);
+      return `<tr class="product-row">
+        <td><div class="customer-cell"><img src="${esc(p.image)}" alt="" onerror="this.style.visibility='hidden'">
+          <div class="customer-info"><div class="name">${esc(p.name)}</div><div class="phone">${esc(p.categoryLabel)} · ${money(p.price)}${p.enabled ? '' : ' · switched off'}</div></div></div></td>
+        <td><label class="switch"><input type="checkbox" data-track="${p.id}" ${p.track_stock ? 'checked' : ''}><span></span></label></td>
+        <td>${p.track_stock ? `<strong style="font-size:1.05rem">${p.stock}</strong>` : '<span class="muted">–</span>'}</td>
+        <td>${p.track_stock ? `<input class="inline-input num" type="number" min="0" value="${p.low_stock}" data-low="${p.id}" aria-label="Low stock alert level">` : '<span class="muted">–</span>'}</td>
+        <td><span class="pill ${cls}">${label}</span></td>
+        <td><div class="actions-cell">
+          <button class="btn btn-primary btn-sm" data-restock="${p.id}"><i class="fas fa-plus"></i> Restock</button>
+          <button class="icon-btn" data-count="${p.id}" title="Set exact count"><i class="fas fa-clipboard-check"></i></button>
+          <button class="icon-btn danger" data-remove="${p.id}" title="Remove (waste / damage)"><i class="fas fa-minus"></i></button>
+        </div></td></tr>`;
+    }).join('') : `<tr><td colspan="6"><div class="empty-state"><i class="fas fa-boxes"></i><h3>Nothing here</h3><p>${filter === 'tracked' ? 'Switch on "Track" for items you want to count.' : 'No items match this filter.'}</p></div></td></tr>`;
+  }
+
+  async function load() { render(await api('/admin/api/inventory')); }
+
+  function adjust(p, mode) {
+    const cfg = {
+      add: { title: `Restock ${p.name}`, label: 'Units to add', submit: 'Add stock', placeholder: 'e.g. Morning delivery', value: '' },
+      remove: { title: `Remove stock: ${p.name}`, label: 'Units to remove', submit: 'Remove', placeholder: 'e.g. Spoiled, dropped', value: '' },
+      set: { title: `Stock count: ${p.name}`, label: 'Units you counted', submit: 'Save count', placeholder: 'e.g. End-of-day count', value: p.track_stock ? p.stock : '' },
+    }[mode];
+    dialog({ title: cfg.title, submit: cfg.submit, danger: mode === 'remove',
+      body: `${p.track_stock ? `<p class="small-text muted" style="margin-bottom:12px">Currently <strong>${p.stock}</strong> in stock.</p>` : '<p class="small-text" style="margin-bottom:12px;color:#8A5A00">Stock tracking will be switched on for this item.</p>'}
+        <div class="field"><label>${cfg.label}</label><input name="quantity" type="number" min="${mode === 'set' ? 0 : 1}" value="${cfg.value}" required></div>
+        <div class="field"><label>Reason <span class="muted">(optional)</span></label><input name="reason" maxlength="80" placeholder="${cfg.placeholder}"></div>`,
+      onSubmit: async f => {
+        await api(`/admin/api/inventory/${p.id}/adjust`, { method: 'POST', body: { mode, quantity: f.quantity.value, reason: f.reason.value } });
+        toast('Stock updated'); load(); window.Admin.pulse();
+      } });
+  }
+
+  const body = document.getElementById('invBody');
+  body.addEventListener('click', e => {
+    const b = e.target.closest('[data-restock],[data-count],[data-remove]'); if (!b) return;
+    const id = Number(b.dataset.restock || b.dataset.count || b.dataset.remove);
+    adjust(products.find(p => p.id === id), b.dataset.restock ? 'add' : b.dataset.count ? 'set' : 'remove');
+  });
+  body.addEventListener('change', async e => {
+    const t = e.target.closest('[data-track]'), l = e.target.closest('[data-low]');
+    try {
+      if (t) {
+        await api(`/admin/api/inventory/${t.dataset.track}`, { method: 'PATCH', body: { trackStock: t.checked } });
+        const p = products.find(x => x.id === Number(t.dataset.track));
+        toast(t.checked ? `Tracking ${p.name}${p.stock ? '' : '. It shows as sold out until you restock'}` : `Stopped tracking ${p.name}`);
+        load(); window.Admin.pulse();
+      }
+      if (l) { await api(`/admin/api/inventory/${l.dataset.low}`, { method: 'PATCH', body: { lowStock: l.value } }); toast('Alert level saved'); load(); window.Admin.pulse(); }
+    } catch (err) { toast(err.message); load(); }
+  });
+
+  document.querySelectorAll('[data-filter]').forEach(el => el.addEventListener('click', () => { filter = el.dataset.filter; render(); }));
+  load().catch(e => toast(e.message));
+  setInterval(() => load().catch(() => {}), 60000);
+})();
+</script>
+{% endblock %}

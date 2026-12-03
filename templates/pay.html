@@ -1,0 +1,220 @@
+{% extends "base.html" %}
+{% block title %}Pay with Mobile Money | Smashed GH{% endblock %}
+
+{% block content %}
+<div class="container pay-wrap">
+  <div class="card pay-card">
+    <div class="pay-head">
+      <span class="eyebrow">Order {{ order.reference }}</span>
+      <div class="pay-amount">{{ order.total | money }}</div>
+    </div>
+
+    <!-- Waiting for the customer to approve on their phone -->
+    <section class="pay-panel" id="pWaiting" hidden>
+      <h1>Approve on your phone</h1>
+      <p class="muted" id="waitingTo"></p>
+      <ol class="pay-steps">
+        <li>Look for a Mobile Money request on your phone. It can take up to a minute.</li>
+        <li>Check the amount is <strong>{{ order.total | money }}</strong>.</li>
+        <li>Enter your MoMo PIN to approve.</li>
+      </ol>
+      <div class="pay-status"><span class="spinner" aria-hidden="true"></span><span id="waitingText">Waiting for your approval…</span></div>
+      <p class="hint" id="mtnTip" hidden>MTN: no pop-up? Dial <strong>*170#</strong>, open <strong>My Wallet</strong>, then <strong>My Approvals</strong> to approve it there.</p>
+      <div class="pay-help" id="noPrompt" hidden>
+        <p><strong>Didn't get anything?</strong> Check the number and network, then send it again.</p>
+        <div class="pay-actions">
+          <button class="btn btn-dark" data-resend>Send the request again</button>
+          <button class="btn btn-outline" data-change>Change number</button>
+        </div>
+        <p class="hint" style="margin-top:12px">Still stuck? <button class="link-btn" type="button" data-card>Pay by card</button> or <button class="link-btn" type="button" data-cash>pay with cash</button>.</p>
+      </div>
+    </section>
+
+    <!-- Some networks send a one-time code first -->
+    <section class="pay-panel" id="pOtp" hidden>
+      <h1>Enter the code</h1>
+      <p class="muted" id="otpText">We've sent a code to your phone by SMS.</p>
+      <form id="otpForm" class="otp-row" novalidate>
+        <input id="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="Code" aria-label="One-time code">
+        <button class="btn btn-dark" type="submit">Confirm</button>
+      </form>
+    </section>
+
+    <!-- Choose network / number and send the request -->
+    <section class="pay-panel" id="pForm" hidden>
+      <h1 id="formTitle">Pay with Mobile Money</h1>
+      <div class="alert alert-error" id="formError" hidden></div>
+      <form id="sendForm" novalidate>
+        <p class="momo-label">Your network</p>
+        <div class="network-choice" role="radiogroup" aria-label="Mobile Money network">
+          {% for key, name in networks.items() %}
+          <label class="network"><input type="radio" name="momoProvider" value="{{ key }}"><span>{{ name }}</span></label>
+          {% endfor %}
+        </div>
+        <div class="form-group">
+          <label for="momoPhone">Mobile Money number</label>
+          <input type="tel" id="momoPhone" inputmode="numeric" autocomplete="tel" placeholder="024 123 4567">
+        </div>
+        <button class="btn btn-primary btn-block" type="submit" id="sendBtn">Send payment request</button>
+      </form>
+      <p class="hint" id="attemptsLeft"></p>
+
+      <div class="pay-alt" id="payAlt" hidden>
+        <p><strong>Or pay another way</strong></p>
+        <div class="pay-actions">
+          <button class="btn btn-outline" type="button" data-card>Pay by card</button>
+          <button class="btn btn-outline" type="button" data-cash>Pay with cash</button>
+        </div>
+        <p class="hint" id="cashHint">Cash: we'll prepare your order as normal and you pay when it arrives or when you collect it.</p>
+      </div>
+    </section>
+
+    <section class="pay-panel" id="pPaid" hidden>
+      <h1>Payment received</h1>
+      <p class="muted">Thank you. Taking you to your receipt…</p>
+    </section>
+
+    <section class="pay-panel" id="pCancelled" hidden>
+      <h1>Order cancelled</h1>
+      <p class="muted">This order was cancelled, so there's nothing to pay. If you think that's a mistake, <a class="link" href="{{ url_for('contact_page') }}">contact us</a>.</p>
+    </section>
+
+    <div class="pay-foot">
+      <a class="link" href="{{ momo.receiptUrl }}">View order</a>
+      <button class="link-btn" id="paystackFallback" type="button" data-card>Pay by card instead</button>
+    </div>
+  </div>
+  <p class="pay-note">Payments are processed by Paystack. Your PIN is only ever entered on your own phone.</p>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  (function () {
+    const { api, money, escapeHtml, toast } = window.Smashed;
+    const ref = {{ order.reference | tojson }};
+    const NETWORKS = {{ networks | tojson }};
+    const base = `/api/orders/${encodeURIComponent(ref)}`;
+    const $ = id => document.getElementById(id);
+    const panels = ['pWaiting', 'pOtp', 'pForm', 'pPaid', 'pCancelled'];
+    let state = {{ momo | tojson }};
+    let pollTimer = null, waitingSince = null;
+
+    function show(id) { panels.forEach(p => { $(p).hidden = p !== id; }); }
+
+    function fillForm() {
+      $('momoPhone').value = state.phone || '';
+      document.querySelectorAll('input[name="momoProvider"]').forEach(r => { r.checked = r.value === state.provider; });
+      $('attemptsLeft').textContent = state.attemptsLeft < 5 ? `${state.attemptsLeft} request${state.attemptsLeft !== 1 ? 's' : ''} left for this order.` : '';
+    }
+
+    function render() {
+      const s = state.state;
+      $('paystackFallback').hidden = ['paid', 'cancelled'].includes(s);
+      if (s === 'paid' || s === 'success') {
+        show('pPaid'); stopPolling();
+        setTimeout(() => { location.href = state.receiptUrl; }, 1200);
+        return;
+      }
+      if (s === 'cancelled') { show('pCancelled'); stopPolling(); return; }
+      if (s === 'send_otp') {
+        show('pOtp'); stopPolling();
+        if (state.message) $('otpText').textContent = state.message;
+        $('otp').focus();
+        return;
+      }
+      if (['pay_offline', 'pending', 'ongoing', 'processing', 'starting'].includes(s)) {
+        show('pWaiting');
+        $('waitingTo').textContent = `We sent a request to ${state.phoneMasked} (${NETWORKS[state.provider] || 'Mobile Money'}).`;
+        $('mtnTip').hidden = state.provider !== 'mtn';
+        if (!waitingSince) waitingSince = Date.now();
+        startPolling();
+        return;
+      }
+      // new / failed: ask for network + number
+      stopPolling(); waitingSince = null;
+      show('pForm');
+      $('formTitle').textContent = s === 'failed' ? "The payment didn't go through" : 'Pay with Mobile Money';
+      $('formError').hidden = !(s === 'failed' && state.message);
+      $('formError').textContent = state.message || '';
+      $('payAlt').hidden = s !== 'failed';
+      $('paystackFallback').hidden = s === 'failed';   // the options box already offers card
+      $('cashHint').textContent = state.fulfilment === 'delivery'
+        ? `Cash: we'll prepare your order as normal and you pay ${money(state.total)} to the rider.`
+        : `Cash: we'll prepare your order as normal and you pay ${money(state.total)} when you collect it.`;
+      fillForm();
+    }
+
+    async function poll() {
+      try {
+        state = await api(`${base}/momo?check=1`);
+        const waitedSec = waitingSince ? (Date.now() - waitingSince) / 1000 : 0;
+        $('noPrompt').hidden = waitedSec < 60;
+        if (waitedSec > 600) { stopPolling(); $('waitingText').textContent = 'Still waiting. If you approved it, refresh this page in a moment.'; }
+        render();
+      } catch { /* network blip: try again on the next tick */ }
+    }
+    function startPolling() { if (!pollTimer) pollTimer = setInterval(poll, 4000); }
+    function stopPolling() { clearInterval(pollTimer); pollTimer = null; }
+
+    async function send(provider, phone, btn) {
+      $('formError').hidden = true;
+      if (btn) { btn.disabled = true; btn.dataset.label = btn.textContent; btn.textContent = 'Sending…'; }
+      try {
+        const res = await api(`${base}/momo`, { method: 'POST', body: { momoProvider: provider, momoPhone: phone } });
+        if (res.paymentUrl) { location.href = res.paymentUrl; return; }   // direct charge unavailable
+        state = res; waitingSince = Date.now(); $('noPrompt').hidden = true;
+        render();
+      } catch (err) {
+        if (state.state !== 'failed' && state.state !== 'new') { toast(err.message); }
+        else { $('formError').textContent = err.message; $('formError').hidden = false; }
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = btn.dataset.label; }
+      }
+    }
+
+    $('sendForm').addEventListener('submit', e => {
+      e.preventDefault();
+      const provider = document.querySelector('input[name="momoProvider"]:checked')?.value;
+      const phone = $('momoPhone').value.trim();
+      if (!provider) { $('formError').textContent = 'Choose your network.'; $('formError').hidden = false; return; }
+      if (!/^0\d{9}$/.test(phone.replace(/\D/g, '').replace(/^233/, '0'))) { $('formError').textContent = 'Enter your 10-digit Mobile Money number.'; $('formError').hidden = false; return; }
+      send(provider, phone, $('sendBtn'));
+    });
+
+    document.addEventListener('click', e => {
+      if (e.target.closest('[data-resend]')) send(state.provider, state.phone, e.target.closest('[data-resend]'));
+      if (e.target.closest('[data-change]')) { stopPolling(); waitingSince = null; show('pForm'); $('formTitle').textContent = 'Change number or network'; $('formError').hidden = true; fillForm(); }
+    });
+
+    $('otpForm').addEventListener('submit', async e => {
+      e.preventDefault();
+      const btn = e.target.querySelector('button');
+      btn.disabled = true;
+      try { state = await api(`${base}/momo/otp`, { method: 'POST', body: { otp: $('otp').value } }); waitingSince = Date.now(); render(); }
+      catch (err) { toast(err.message); }
+      finally { btn.disabled = false; }
+    });
+
+    async function payByCard(btn) {
+      btn.disabled = true;
+      try { const res = await api(`${base}/pay`, { method: 'POST' }); location.href = res.paymentUrl; }
+      catch (err) { toast(err.message); btn.disabled = false; }
+    }
+    async function payCash(btn) {
+      if (!confirm(`Pay ${money(state.total)} in cash instead? We'll start preparing your order.`)) return;
+      btn.disabled = true;
+      try { stopPolling(); const res = await api(`${base}/cash`, { method: 'POST' }); location.href = res.receiptUrl; }
+      catch (err) { toast(err.message); btn.disabled = false; }
+    }
+    document.addEventListener('click', e => {
+      const card = e.target.closest('[data-card]'), cash = e.target.closest('[data-cash]');
+      if (card) payByCard(card);
+      if (cash) payCash(cash);
+    });
+
+    render();
+    if (pollTimer) poll();
+  })();
+</script>
+{% endblock %}

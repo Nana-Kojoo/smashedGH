@@ -1,0 +1,331 @@
+{% extends "base.html" %}
+{% block title %}Checkout | Smashed GH{% endblock %}
+
+{% block content %}
+<div class="container">
+  <header class="page-header">
+    <a href="{{ url_for('cart_page') }}" class="back-link"><i class="fas fa-arrow-left"></i> Back to cart</a>
+    <h1>Checkout</h1>
+    <p>Where should we bring it, and how would you like to pay?</p>
+  </header>
+
+  <form class="two-col" id="checkoutForm" novalidate>
+    <div>
+      <div class="alert alert-error" id="formError" role="alert" hidden></div>
+
+      <section class="card">
+        <h2>Delivery or pickup</h2>
+        <div class="toggle-group" role="radiogroup" {% if not (fulfilment.delivery and fulfilment.pickup) %}style="grid-template-columns:1fr"{% endif %}>
+          {% if fulfilment.delivery %}<button type="button" class="toggle-option {{ 'active' if start_mode == 'delivery' }}" data-fulfilment="delivery"><i class="fas fa-motorcycle"></i> Delivery</button>{% endif %}
+          {% if fulfilment.pickup %}<button type="button" class="toggle-option {{ 'active' if start_mode == 'pickup' }}" data-fulfilment="pickup"><i class="fas fa-store"></i> Pickup</button>{% endif %}
+        </div>
+        {% if not fulfilment.delivery %}<p class="hint" style="margin:-8px 0 14px">Delivery is paused right now. Pickup only.</p>{% endif %}
+        {% if not fulfilment.pickup %}<p class="hint" style="margin:-8px 0 14px">Pickup is paused right now. Delivery only.</p>{% endif %}
+
+        <div id="deliveryFields" {{ 'hidden' if start_mode != 'delivery' }}>
+          <div class="form-group">
+            <label for="area">Area <span class="required">*</span></label>
+            <select id="area" name="area">
+              <option value="">Select your area</option>
+              {% for key, (label, fee) in areas.items() %}
+              <option value="{{ key }}">{{ label }}: {{ fee | money }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="address">Delivery address <span class="required">*</span></label>
+            <input type="text" id="address" name="address" placeholder="House number, street name, GPS address" autocomplete="street-address">
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label for="landmark">Landmark <span class="optional">(optional)</span></label>
+              <input type="text" id="landmark" name="landmark" placeholder="e.g. Opposite Madina Mall">
+            </div>
+            <div class="form-group">
+              <label for="instructions">Rider instructions <span class="optional">(optional)</span></label>
+              <input type="text" id="instructions" name="instructions" placeholder="e.g. Call when you arrive">
+            </div>
+          </div>
+        </div>
+
+        <div id="pickupFields" {{ 'hidden' if start_mode != 'pickup' }}>
+          <div class="pickup-box">
+            <strong><i class="fas fa-map-pin"></i> Smashed GH Kitchen</strong>
+            {{ shop.address }}<br>
+            <span class="muted">Ready in about 20 minutes. We'll let you know when it's ready.</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Your details</h2>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="name">Full name <span class="required">*</span></label>
+            <input type="text" id="name" name="name" placeholder="e.g. Kwame Mensah" autocomplete="name">
+          </div>
+          <div class="form-group">
+            <label for="phone">Phone number <span class="required">*</span></label>
+            <input type="tel" id="phone" name="phone" placeholder="e.g. 024 123 4567" autocomplete="tel">
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="email">Email <span class="optional" id="emailOptional">(optional)</span><span class="required" id="emailRequired" hidden>*</span></label>
+          <input type="email" id="email" name="email" placeholder="you@example.com" autocomplete="email">
+          <p class="hint" id="emailHint">We'll send your receipt here if provided.</p>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Payment method</h2>
+        {% if not online_payments %}
+        <div class="alert alert-info">Online payment isn't switched on yet. You can pay with cash when you receive your order.</div>
+        {% endif %}
+        <div class="payment-methods">
+          <label class="payment-option {{ 'selected' if online_payments else 'disabled' }}" data-method="momo">
+            <input type="radio" name="payment" value="momo" {{ 'checked' if online_payments else 'disabled' }}>
+            <div class="pay-icon"><i class="fas fa-mobile-alt"></i></div>
+            <div class="pay-info"><strong>Mobile Money</strong><span>MTN MoMo, Telecel Cash, AirtelTigo Money</span></div>
+            <span class="check"><i class="fas fa-check"></i></span>
+          </label>
+          <label class="payment-option {{ '' if online_payments else 'disabled' }}" data-method="card">
+            <input type="radio" name="payment" value="card" {{ '' if online_payments else 'disabled' }}>
+            <div class="pay-icon"><i class="fas fa-credit-card"></i></div>
+            <div class="pay-info"><strong>Visa / Mastercard</strong><span>Pay securely with your card</span></div>
+            <span class="check"><i class="fas fa-check"></i></span>
+          </label>
+          <label class="payment-option {{ '' if online_payments else 'selected' }}" data-method="cash">
+            <input type="radio" name="payment" value="cash" {{ '' if online_payments else 'checked' }}>
+            <div class="pay-icon"><i class="fas fa-money-bill-wave"></i></div>
+            <div class="pay-info"><strong>Cash on delivery / pickup</strong><span>Pay when you receive your order</span></div>
+            <span class="check"><i class="fas fa-check"></i></span>
+          </label>
+        </div>
+
+        <div class="momo-fields" id="momoFields" hidden>
+          <p class="momo-label">Your network</p>
+          <div class="network-choice" role="radiogroup" aria-label="Mobile Money network">
+            {% for key, (name, prefixes) in networks.items() %}
+            <label class="network"><input type="radio" name="momoProvider" value="{{ key }}"><span>{{ name }}</span></label>
+            {% endfor %}
+          </div>
+          <div class="form-group" style="margin-bottom:0">
+            <label for="momoPhone">Mobile Money number</label>
+            <input type="tel" id="momoPhone" inputmode="numeric" autocomplete="tel" placeholder="024 123 4567">
+            <p class="hint">We'll send a payment request to this number. Approve it on your phone with your MoMo PIN.</p>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <aside class="card order-summary">
+      <h2>Your order</h2>
+      <div id="summaryItems"></div>
+      <div class="summary-divider"></div>
+      <div class="summary-row"><span>Subtotal</span><span id="subtotal">GH₵0.00</span></div>
+      <div class="summary-row discount" id="discountRow" hidden><span id="discountLabel">Discount</span><span id="discount"></span></div>
+      <div class="summary-row" id="deliveryRow"><span>Delivery</span><span id="delivery">Select area</span></div>
+      <div class="summary-divider"></div>
+      <div class="summary-row total"><span>Total</span><span id="total">GH₵0.00</span></div>
+
+      <div class="promo-row">
+        <input type="text" id="promoInput" placeholder="Promo code" autocomplete="off" aria-label="Promo code">
+        <button type="button" id="applyPromo">Apply</button>
+      </div>
+      <div class="promo-msg" id="promoMsg"></div>
+
+      <button type="submit" class="btn btn-primary btn-block" id="placeOrderBtn"><span>Place order</span></button>
+      <div class="secure-note">Card and Mobile Money payments are handled by Paystack. We never see your card or PIN.</div>
+    </aside>
+  </form>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  (function () {
+    const { cart, money, escapeHtml, api, config, recentOrders } = window.Smashed;
+    const PROMO_KEY = 'smashedgh_promo';
+    const DETAILS_KEY = 'smashedgh_customer';
+    const { deliveryFees, freeDeliveryThreshold } = config.pricing;
+    const $ = id => document.getElementById(id);
+
+    if (!cart.count()) { location.href = config.urls.cart; return; }
+
+    let fulfilment = {{ start_mode | tojson }};
+    let promo = JSON.parse(sessionStorage.getItem(PROMO_KEY) || 'null');
+    let discount = 0;
+
+    // Remember the customer's details for next time (this device only)
+    const saved = JSON.parse(localStorage.getItem(DETAILS_KEY) || '{}');
+    ['name', 'phone', 'email', 'area', 'address', 'landmark'].forEach(k => { if (saved[k]) $(k).value = saved[k]; });
+
+    const method = () => document.querySelector('input[name="payment"]:checked')?.value;
+    const NETWORK_PREFIXES = {{ networks | tojson }};
+    const provider = () => document.querySelector('input[name="momoProvider"]:checked')?.value;
+    let networkPicked = false, momoEdited = false;
+
+    function guessNetwork(num) {
+      const n = num.replace(/\D/g, '').replace(/^233/, '0');
+      return Object.keys(NETWORK_PREFIXES).find(k => NETWORK_PREFIXES[k][1].some(p => n.startsWith(p)));
+    }
+    function syncMomo() {
+      if (!momoEdited) $('momoPhone').value = $('phone').value;
+      if (!networkPicked) {
+        const g = guessNetwork($('momoPhone').value);
+        document.querySelectorAll('input[name="momoProvider"]').forEach(r => { r.checked = r.value === g; });
+      }
+    }
+    $('phone').addEventListener('input', syncMomo);
+    $('momoPhone').addEventListener('input', () => { momoEdited = true; syncMomo(); });
+    document.querySelectorAll('input[name="momoProvider"]').forEach(r => r.addEventListener('change', () => { networkPicked = true; }));
+
+    function deliveryFee(subtotal) {
+      if (fulfilment !== 'delivery' || subtotal >= freeDeliveryThreshold) return 0;
+      return deliveryFees[$('area').value] ?? null;
+    }
+
+    function render() {
+      const items = cart.detailed();
+      const subtotal = cart.subtotal();
+      $('summaryItems').innerHTML = items.map(i => `
+        <div class="summary-item">
+          <img src="${escapeHtml(i.image)}" alt="">
+          <div class="info"><div class="name">${escapeHtml(i.name)}</div><div class="qty">${i.quantity} × ${money(i.price)}</div></div>
+          <div class="price">${money(i.price * i.quantity)}</div>
+        </div>`).join('');
+      $('subtotal').textContent = money(subtotal);
+
+      $('discountRow').hidden = !(discount > 0);
+      if (discount > 0) { $('discountLabel').textContent = `Discount (${promo.code})`; $('discount').textContent = '−' + money(discount); }
+
+      const fee = deliveryFee(subtotal);
+      $('deliveryRow').hidden = fulfilment === 'pickup';
+      $('delivery').innerHTML = fee === null ? '<span class="muted">Select area</span>' : fee === 0 ? '<strong style="color:var(--green)">FREE</strong>' : money(fee);
+      $('total').textContent = money(Math.max(0, subtotal - discount + (fee || 0)));
+
+      const online = method() !== 'cash';
+      $('emailOptional').hidden = online; $('emailRequired').hidden = !online;
+      $('emailHint').textContent = online ? 'Required for Mobile Money / card payments. Your receipt is sent here.' : "We'll send your receipt here if provided.";
+      $('momoFields').hidden = method() !== 'momo';
+      $('placeOrderBtn').querySelector('span').textContent =
+        method() === 'momo' ? 'Place order and pay with MoMo' : method() === 'card' ? 'Continue to card payment' : 'Place order';
+    }
+
+    async function applyPromo(code) {
+      const msg = $('promoMsg');
+      if (!code) { promo = null; discount = 0; sessionStorage.removeItem(PROMO_KEY); msg.textContent = ''; render(); return; }
+      try {
+        const res = await api('/api/promo', { method: 'POST', body: { code, subtotal: cart.subtotal() } });
+        promo = { code: res.code }; discount = res.discount;
+        sessionStorage.setItem(PROMO_KEY, JSON.stringify(promo));
+        msg.className = 'promo-msg ok'; msg.textContent = `${res.code} applied`;
+      } catch (err) {
+        promo = null; discount = 0; sessionStorage.removeItem(PROMO_KEY);
+        msg.className = 'promo-msg err'; msg.textContent = err.message;
+      }
+      render();
+    }
+
+    // Fulfilment toggle
+    document.querySelectorAll('[data-fulfilment]').forEach(btn => btn.addEventListener('click', () => {
+      fulfilment = btn.dataset.fulfilment;
+      document.querySelectorAll('[data-fulfilment]').forEach(b => b.classList.toggle('active', b === btn));
+      $('deliveryFields').hidden = fulfilment !== 'delivery';
+      $('pickupFields').hidden = fulfilment !== 'pickup';
+      render();
+    }));
+    $('area').addEventListener('change', render);
+
+    // Payment options
+    document.querySelectorAll('.payment-option').forEach(opt => opt.addEventListener('click', () => {
+      if (opt.classList.contains('disabled')) return;
+      document.querySelectorAll('.payment-option').forEach(o => o.classList.toggle('selected', o === opt));
+      opt.querySelector('input').checked = true;
+      render();
+    }));
+
+    $('applyPromo').addEventListener('click', () => applyPromo($('promoInput').value.trim().toUpperCase()));
+    $('promoInput').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('applyPromo').click(); } });
+
+    function validate() {
+      const errors = [];
+      const phone = $('phone').value.replace(/[\s-]/g, '');
+      const email = $('email').value.trim();
+      if ($('name').value.trim().length < 2) errors.push('Enter your full name.');
+      if (!/^(0\d{9}|\+?233\d{9})$/.test(phone)) errors.push('Enter a valid Ghanaian phone number (e.g. 0241234567).');
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.push('Enter a valid email address.');
+      if (method() !== 'cash' && !email) errors.push('Email is required for Mobile Money / card payment.');
+      if (fulfilment === 'delivery') {
+        if (!$('area').value) errors.push('Select your delivery area.');
+        if (!$('address').value.trim()) errors.push('Enter your delivery address.');
+      }
+      if (!method()) errors.push('Choose a payment method.');
+      if (method() === 'momo') {
+        if (!provider()) errors.push('Choose your Mobile Money network.');
+        if (!/^0\d{9}$/.test($('momoPhone').value.replace(/\D/g, '').replace(/^233/, '0'))) errors.push('Enter your 10-digit Mobile Money number.');
+      }
+      return errors;
+    }
+
+    function showError(messages) {
+      const box = $('formError');
+      box.innerHTML = [].concat(messages).map(m => `<div>• ${escapeHtml(m)}</div>`).join('');
+      box.hidden = false;
+      box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+
+    $('checkoutForm').addEventListener('submit', async e => {
+      e.preventDefault();
+      $('formError').hidden = true;
+      const errors = validate();
+      if (errors.length) return showError(errors);
+
+      const btn = $('placeOrderBtn');
+      btn.disabled = true;
+      btn.innerHTML = '<span>Placing order…</span>';
+
+      const body = {
+        items: cart.items(),
+        fulfilment,
+        name: $('name').value.trim(),
+        phone: $('phone').value.trim(),
+        email: $('email').value.trim(),
+        area: $('area').value,
+        address: $('address').value.trim(),
+        landmark: $('landmark').value.trim(),
+        instructions: $('instructions').value.trim(),
+        paymentMethod: method(),
+        promoCode: promo ? promo.code : null,
+        momoProvider: method() === 'momo' ? provider() : undefined,
+        momoPhone: method() === 'momo' ? $('momoPhone').value.trim() : undefined,
+      };
+      localStorage.setItem(DETAILS_KEY, JSON.stringify({ name: body.name, phone: body.phone, email: body.email, area: body.area, address: body.address, landmark: body.landmark }));
+
+      try {
+        const res = await api('/api/orders', { method: 'POST', body });
+        recentOrders.add(res.reference);
+        cart.clear();
+        sessionStorage.removeItem(PROMO_KEY);
+        if (res.payPageUrl) {
+          location.href = res.payPageUrl;   // our Mobile Money page: "approve on your phone"
+        } else if (res.paymentUrl) {
+          btn.innerHTML = '<span>Opening Paystack…</span>';
+          location.href = res.paymentUrl;   // Paystack checkout (cards, or MoMo fallback)
+        } else {
+          location.href = res.receiptUrl;
+        }
+      } catch (err) {
+        showError(err.message);
+        btn.disabled = false;
+        btn.innerHTML = '<span></span>';
+        render();
+      }
+    });
+
+    syncMomo();
+    render();
+    if (promo) applyPromo(promo.code);
+  })();
+</script>
+{% endblock %}

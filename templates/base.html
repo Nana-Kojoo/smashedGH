@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>{% block title %}Smashed GH | Smash burgers in Madina, Accra{% endblock %}</title>
+  <meta name="description" content="{% block description %}Smash burgers, meal deals, sides and shakes from our kitchen in Madina. Order online for delivery across Accra or pickup. Pay with Mobile Money, card or cash.{% endblock %}">
+  <meta name="theme-color" content="#161412">
+  <link rel="icon" href="{{ url_for('favicon') }}" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  {% block head %}{% endblock %}
+</head>
+{% set show_cart_bar = page in ('home', 'menu', 'about', 'contact', 'policies', 'track') %}
+<body class="{{ 'has-cart-bar' if show_cart_bar }}">
+
+  <div class="strip">
+    <div class="container">
+      <span class="status {{ 'open' if open_now }}">{{ opening_line }}</span>
+      <div class="right">
+        {% if free_delivery_threshold > 0 %}<span class="hide-sm">Free delivery over {{ free_delivery_threshold | money | replace('.00', '') }}</span>{% endif %}
+        <a href="tel:{{ shop.phone_link }}"><i class="fas fa-phone" aria-hidden="true"></i> {{ shop.phone }}</a>
+      </div>
+    </div>
+  </div>
+
+  <header class="header">
+    <div class="container">
+      <a href="{{ url_for('home') }}" class="logo" aria-label="Smashed GH home">SMASHED <span class="gh">GH</span></a>
+      <nav class="nav" aria-label="Main">
+        <a href="{{ url_for('menu_page') }}" class="{{ 'active' if page == 'menu' }}">Menu</a>
+        <a href="{{ url_for('track_page') }}" class="{{ 'active' if page in ('track', 'receipt') }}">Track order</a>
+        <a href="{{ url_for('about_page') }}" class="{{ 'active' if page == 'about' }}">About</a>
+        <a href="{{ url_for('contact_page') }}" class="{{ 'active' if page == 'contact' }}">Contact</a>
+      </nav>
+      <div class="header-actions">
+        <a href="{{ url_for('cart_page') }}" class="cart-btn" aria-label="Cart">
+          <i class="fas fa-bag-shopping" aria-hidden="true"></i><span class="cart-label">Cart</span>
+          <span class="cart-count empty" id="cartCount">0</span>
+        </a>
+        <button class="menu-toggle" id="menuToggle" aria-label="Open menu" aria-expanded="false" aria-controls="drawer"><i class="fas fa-bars"></i></button>
+      </div>
+    </div>
+  </header>
+
+  <div class="drawer" id="drawer">
+    <a class="big" href="{{ url_for('menu_page') }}">Menu</a>
+    <a class="big" href="{{ url_for('cart_page') }}">Cart</a>
+    <a class="big" href="{{ url_for('track_page') }}">Track order</a>
+    <a class="big" href="{{ url_for('about_page') }}">About</a>
+    <a class="big" href="{{ url_for('contact_page') }}">Contact</a>
+    <div class="meta">
+      <span>{{ opening_line }}</span>
+      <a href="tel:{{ shop.phone_link }}">{{ shop.phone }}</a>
+      <span>{{ shop.address }}</span>
+    </div>
+  </div>
+
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div>
+          <a href="{{ url_for('home') }}" class="logo">SMASHED <span class="gh">GH</span></a>
+          <p>Smash burgers, sides and shakes from our kitchen on Madina Market Road. Delivery across Accra, or collect it yourself.</p>
+        </div>
+        <div>
+          <h4>Order</h4>
+          <ul>
+            <li><a href="{{ url_for('menu_page') }}">Menu</a></li>
+            <li><a href="{{ url_for('cart_page') }}">Cart</a></li>
+            <li><a href="{{ url_for('track_page') }}">Track an order</a></li>
+            <li><a href="{{ url_for('policies_page') }}#delivery">Delivery areas</a></li>
+          </ul>
+        </div>
+        <div>
+          <h4>Hours</h4>
+          <ul class="hours">
+            {% for days, time in hours %}<li><span>{{ days }}</span><span>{{ time }}</span></li>{% endfor %}
+          </ul>
+        </div>
+        <div>
+          <h4>Contact</h4>
+          <ul>
+            <li><a href="tel:{{ shop.phone_link }}">{{ shop.phone }}</a></li>
+            <li><a href="https://wa.me/{{ shop.whatsapp }}" target="_blank" rel="noopener">WhatsApp</a></li>
+            <li><a href="mailto:{{ shop.email }}">{{ shop.email }}</a></li>
+            <li><a href="{{ shop.tiktok }}" target="_blank" rel="noopener">TikTok</a>{% if shop.instagram %} · <a href="{{ shop.instagram }}" target="_blank" rel="noopener">Instagram</a>{% endif %}</li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>© {{ year }} Smashed GH, Madina, Accra</span>
+        <span><a href="{{ url_for('policies_page') }}#faq">FAQ</a> · <a href="{{ url_for('policies_page') }}#refunds">Refunds</a> · <a href="{{ url_for('policies_page') }}#terms">Terms</a> · <a href="{{ url_for('policies_page') }}#privacy">Privacy</a></span>
+      </div>
+    </div>
+  </footer>
+
+  {% if show_cart_bar %}
+  <a href="{{ url_for('cart_page') }}" class="cart-bar" id="cartBar" aria-label="View cart">
+    <span><span class="n" id="cartBarCount">0</span>View cart</span>
+    <span id="cartBarTotal">GH₵0.00</span>
+  </a>
+  {% endif %}
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    window.SMASHED = {{ {
+      'menu': client_menu,
+      'pricing': client_pricing,
+      'urls': {
+        'cart': url_for('cart_page'),
+        'menu': url_for('menu_page'),
+        'checkout': url_for('checkout_page'),
+        'track': url_for('track_page'),
+      },
+      'whatsapp': shop.whatsapp,
+    } | tojson }};
+  </script>
+  <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

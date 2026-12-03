@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block title %}Menu | Smashed GH{% endblock %}
+
+{% block content %}
+<div class="container" id="menu">
+  <header class="page-header">
+    <h1>Menu</h1>
+    <p>Burgers, meal deals, sides and drinks. Prices include everything except delivery.</p>
+  </header>
+
+  <div class="menu-tools">
+    <div class="search-box">
+      <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+      <input type="search" id="searchInput" placeholder="Search the menu" autocomplete="off" aria-label="Search the menu">
+    </div>
+    <select class="sort-select" id="sortSelect" aria-label="Sort">
+      <option value="popular">Most popular</option>
+      <option value="price-low">Price, low to high</option>
+      <option value="price-high">Price, high to low</option>
+      <option value="name-asc">Name, A to Z</option>
+    </select>
+  </div>
+
+  <nav class="cat-tabs" id="categoryPills" aria-label="Categories">
+    <button class="cat-tab active" data-category="all">All<span class="n" data-count="all"></span></button>
+    {% for c in categories %}
+    <button class="cat-tab" data-category="{{ c.key }}">{{ c.label }}<span class="n" data-count="{{ c.key }}"></span></button>
+    {% endfor %}
+  </nav>
+
+  <div class="results-info">
+    <span id="resultsText"></span>
+    <button class="link-btn" id="clearBtn" hidden>Clear</button>
+  </div>
+
+  <div class="product-grid" id="productGrid"></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  (function () {
+    const { escapeHtml, productCard } = window.Smashed;
+    const products = {{ products | tojson }};
+    const grid = document.getElementById('productGrid');
+    const search = document.getElementById('searchInput');
+    const sort = document.getElementById('sortSelect');
+    const tabs = Array.from(document.querySelectorAll('.cat-tab'));
+    const resultsText = document.getElementById('resultsText');
+    const clearBtn = document.getElementById('clearBtn');
+
+    const params = new URLSearchParams(location.search);
+    let category = tabs.some(t => t.dataset.category === params.get('category')) ? params.get('category') : 'all';
+    let query = '';
+
+    const avail = products.filter(p => p.available);
+    document.querySelectorAll('[data-count]').forEach(el => {
+      const k = el.dataset.count;
+      el.textContent = k === 'all' ? avail.length : avail.filter(p => p.category === k).length;
+    });
+
+    function render() {
+      tabs.forEach(t => t.classList.toggle('active', t.dataset.category === category));
+      let list = products.slice();
+      if (category !== 'all') list = list.filter(p => p.category === category);
+      const q = query.trim().toLowerCase();
+      if (q) list = list.filter(p => (p.name + ' ' + p.description + ' ' + p.categoryLabel).toLowerCase().includes(q));
+      const sorters = {
+        'popular': (a, b) => b.popularity - a.popularity,
+        'price-low': (a, b) => a.price - b.price,
+        'price-high': (a, b) => b.price - a.price,
+        'name-asc': (a, b) => a.name.localeCompare(b.name),
+      };
+      list.sort((a, b) => (b.available - a.available) || sorters[sort.value](a, b));   // sold-out items last
+
+      const label = tabs.find(t => t.dataset.category === category).firstChild.textContent.trim();
+      const n = list.length, s = n !== 1 ? 's' : '';
+      resultsText.textContent = q ? `${n} result${s} for "${query.trim()}"` : category === 'all' ? `${n} item${s}` : `${n} item${s} in ${label}`;
+      clearBtn.hidden = !(q || category !== 'all');
+
+      grid.innerHTML = n ? list.map(productCard).join('') : `
+        <div class="empty-state">
+          <h2>Nothing matches "${escapeHtml(query.trim())}"</h2>
+          <p>Try a shorter word, or browse the full menu.</p>
+          <button class="btn btn-outline" data-reset>Show the full menu</button>
+        </div>`;
+
+      const url = new URL(location);
+      category === 'all' ? url.searchParams.delete('category') : url.searchParams.set('category', category);
+      history.replaceState(null, '', url);
+    }
+
+    function reset() { query = ''; search.value = ''; category = 'all'; render(); }
+
+    tabs.forEach(t => t.addEventListener('click', () => {
+      category = t.dataset.category;
+      render();
+      t.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+    }));
+    search.addEventListener('input', () => { query = search.value; render(); });
+    sort.addEventListener('change', render);
+    clearBtn.addEventListener('click', reset);
+    grid.addEventListener('click', e => { if (e.target.closest('[data-reset]')) reset(); });
+
+    render();
+  })();
+</script>
+{% endblock %}

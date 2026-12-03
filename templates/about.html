@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}About | Smashed GH{% endblock %}
+
+{% block content %}
+<section class="section container">
+  <div class="split">
+    <div>
+      <span class="eyebrow">About us</span>
+      <h1>Good burgers shouldn't cost a fortune.</h1>
+      <p>Smashed GH started in a small kitchen in Madina with one idea: a proper burger, made fresh, at a price you can pay on a normal weekday.</p>
+      <p>We press each patty thin on a very hot griddle so the edges go crisp and brown, melt the cheese straight on top, and serve it in a toasted bun. Fries and wings are cooked when you order, not before.</p>
+      <a href="{{ url_for('menu_page') }}" class="btn btn-primary" style="margin-top: 8px;">See the menu</a>
+    </div>
+    <div class="photo">
+      <img src="https://images.unsplash.com/photo-1550547660-d9450f859349?w=1000&q=80&auto=format&fit=crop" alt="Double cheese smash burger">
+    </div>
+  </div>
+</section>
+
+<section class="section container" style="padding-top: 8px;">
+  <div class="split">
+    <div class="photo">
+      <img src="https://images.unsplash.com/photo-1572802419224-296b0aeee0d9?w=1000&q=80&auto=format&fit=crop" alt="Burger, fries and a drink">
+    </div>
+    <div>
+      <h2>From Madina to the rest of Accra</h2>
+      <p>We started by selling to friends and neighbours. Today we deliver to Madina, Adenta, Legon, East Legon and beyond, and plenty of people still walk in to collect.</p>
+      <p class="quote">Low prices, real ingredients, no shortcuts.</p>
+      <p>Lunch at your desk, food for the family, or a Friday night treat: order online, pay with Mobile Money or card, and follow your order until it arrives.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section container" style="padding-top: 8px;">
+  <h2 style="margin-bottom: 18px;">How we work</h2>
+  <div class="principles">
+    <div><h3>Fair prices</h3><p>We keep the menu short so we can buy well and keep prices low without cutting corners.</p></div>
+    <div><h3>Cooked to order</h3><p>Nothing waits under a heat lamp. Your burger goes on the griddle after you order it.</p></div>
+    <div><h3>Fresh ingredients</h3><p>Fresh beef, real cheddar and vegetables bought every morning.</p></div>
+    <div><h3>Local</h3><p>We're a small Accra business. If something isn't right, call us and we'll fix it.</p></div>
+  </div>
+</section>
+{% endblock %}

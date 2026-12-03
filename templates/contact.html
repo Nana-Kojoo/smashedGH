@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% block title %}Contact | Smashed GH{% endblock %}
+
+{% block content %}
+<div class="container">
+  <header class="page-header">
+    <h1>Contact</h1>
+    <p>For anything about an order, WhatsApp or call us and have your order reference ready. That's the fastest way.</p>
+  </header>
+
+  <div class="contact-grid">
+    <div>
+      <ul class="contact-list">
+        <li><span class="k">Phone</span><span><a href="tel:{{ shop.phone_link }}">{{ shop.phone }}</a><small>During opening hours</small></span></li>
+        <li><span class="k">WhatsApp</span><span><a href="https://wa.me/{{ shop.whatsapp }}" target="_blank" rel="noopener">Message us</a><small>Best for order questions</small></span></li>
+        <li><span class="k">Email</span><span><a href="mailto:{{ shop.email }}">{{ shop.email }}</a><small>We reply within a day</small></span></li>
+        <li><span class="k">Kitchen</span><span>{{ shop.address }}<small>Walk-ins and pickup</small></span></li>
+        <li><span class="k">Hours</span><span>
+          <ul class="hours-list">{% for days, time in hours %}<li><span>{{ days }}</span><span>{{ time }}</span></li>{% endfor %}</ul>
+          <span class="open-badge {{ '' if open_now else 'closed' }}">{{ opening_line }}</span>
+        </span></li>
+      </ul>
+      <iframe class="map-frame" loading="lazy" title="Map of Madina, Accra"
+        src="https://www.openstreetmap.org/export/embed.html?bbox=-0.1820%2C5.6620%2C-0.1550%2C5.6900&amp;layer=mapnik&amp;marker=5.6760%2C-0.1665"></iframe>
+    </div>
+
+    <div class="card">
+      <h2>Send a message</h2>
+      <div class="alert" id="formMessage" role="status" hidden></div>
+      <form id="contactForm" novalidate>
+        <div class="form-row">
+          <div class="form-group" data-field="name">
+            <label for="cName">Name <span class="required">*</span></label>
+            <input type="text" id="cName" name="name" autocomplete="name">
+            <span class="error-text">Enter your name.</span>
+          </div>
+          <div class="form-group" data-field="phone">
+            <label for="cPhone">Phone <span class="required">*</span></label>
+            <input type="tel" id="cPhone" name="phone" placeholder="024 123 4567" autocomplete="tel">
+            <span class="error-text">Enter a Ghana phone number, e.g. 024 123 4567.</span>
+          </div>
+        </div>
+        <div class="form-group" data-field="email">
+          <label for="cEmail">Email <span class="required">*</span></label>
+          <input type="email" id="cEmail" name="email" autocomplete="email">
+          <span class="error-text">Enter a valid email address.</span>
+        </div>
+        <div class="form-group" data-field="subject">
+          <label for="cSubject">What's it about? <span class="required">*</span></label>
+          <select id="cSubject" name="subject">
+            <option value="">Choose one</option>
+            <option value="order">An order</option>
+            <option value="delivery">Delivery</option>
+            <option value="payment">A payment</option>
+            <option value="feedback">Feedback or a complaint</option>
+            <option value="partnership">Catering or business</option>
+            <option value="other">Something else</option>
+          </select>
+          <span class="error-text">Choose a subject.</span>
+        </div>
+        <div class="form-group" data-field="message">
+          <label for="cMessage">Message <span class="required">*</span></label>
+          <textarea id="cMessage" name="message" placeholder="If it's about an order, include the reference (SGH-...)"></textarea>
+          <span class="error-text">Write at least a sentence (10 characters).</span>
+        </div>
+        <button type="submit" class="btn btn-dark btn-block" id="submitBtn">Send message</button>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  (function () {
+    const { api } = window.Smashed;
+    const form = document.getElementById('contactForm');
+    const msg = document.getElementById('formMessage');
+    const btn = document.getElementById('submitBtn');
+    const checks = {
+      name: v => v.trim().length >= 2,
+      phone: v => /^(0\d{9}|\+?233\d{9})$/.test(v.replace(/[\s-]/g, '')),
+      email: v => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim()),
+      subject: v => !!v,
+      message: v => v.trim().length >= 10,
+    };
+    form.addEventListener('input', e => e.target.closest('.form-group')?.classList.remove('has-error'));
+
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      const data = Object.fromEntries(new FormData(form));
+      let ok = true;
+      for (const [field, check] of Object.entries(checks)) {
+        const bad = !check(data[field] || '');
+        form.querySelector(`[data-field="${field}"]`).classList.toggle('has-error', bad);
+        if (bad) ok = false;
+      }
+      if (!ok) return;
+
+      btn.disabled = true;
+      btn.textContent = 'Sending…';
+      try {
+        await api('/api/contact', { method: 'POST', body: data });
+        msg.className = 'alert alert-success';
+        msg.textContent = `Thanks, ${data.name.trim().split(' ')[0]}. We've got your message and will reply within a day.`;
+        form.reset();
+      } catch (err) {
+        msg.className = 'alert alert-error';
+        msg.textContent = err.message;
+      }
+      msg.hidden = false;
+      msg.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      btn.disabled = false;
+      btn.textContent = 'Send message';
+    });
+  })();
+</script>
+{% endblock %}
