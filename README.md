@@ -66,13 +66,31 @@ Prices are always recalculated on the server, so a customer can't change what th
 
 Menu → Cart → Checkout → Paystack (MoMo/card) or straight through (cash) → Receipt page, which updates live as the kitchen moves the order along.
 
-## Deploying
+## Deploying on Render
 
-Any host that runs Python works (Render, Railway, PythonAnywhere, a VPS). Use a production server, e.g.:
+The repo is ready for a Render **Web Service**:
 
-```bash
-pip install waitress
-waitress-serve --port=8000 app:app
-```
+- **Build command:** `pip install -r requirements.txt`
+- **Start command:** `gunicorn app:app` (settings come from `gunicorn.conf.py`)
+- **Python:** pinned to 3.12 by `.python-version`
 
-Set the same variables from `.env` in your host's settings, and make sure `data/` is on persistent storage.
+**Environment variables** (Render → your service → Environment). `.env` is not uploaded, so set these there:
+
+| Key | Value |
+|---|---|
+| `SECRET_KEY` | a long random string (`python -c "import secrets; print(secrets.token_hex(32))"`) |
+| `ADMIN_PASSWORD` | a strong password for /admin |
+| `PAYSTACK_SECRET_KEY` | your `sk_live_…` (or `sk_test_…`) key |
+| `PUBLIC_URL` | your site address, e.g. `https://smashedgh.onrender.com` |
+| `DATABASE_PATH` | `/var/data/smashed.db` (see below) |
+| `SHOP_PHONE`, `SHOP_PHONE_LINK`, `SHOP_WHATSAPP`, `SHOP_EMAIL` | your real contact details |
+
+Do **not** set `FLASK_DEBUG` on Render.
+
+**Keep your data: add a disk.** Render wipes a service's files on every deploy and restart. Without a disk,
+all orders, menu changes, stock and settings disappear each time. Add a **Persistent Disk**
+(Render → your service → Disks; needs a paid instance), mount it at `/var/data`, and set
+`DATABASE_PATH=/var/data/smashed.db`. The database is created there automatically on first start.
+
+**Paystack webhook:** in Paystack → Settings → API Keys & Webhooks, set the webhook URL to
+`https://<your-domain>/webhooks/paystack`.

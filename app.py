@@ -24,6 +24,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from flask import (Flask, abort, flash, g, jsonify, redirect, render_template,
                    request, session, url_for)
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 BASE = Path(__file__).resolve().parent
 load_dotenv(BASE / ".env")
@@ -35,6 +36,11 @@ app.config.update(
     SESSION_COOKIE_SAMESITE="Lax",
     MAX_CONTENT_LENGTH=100_000,
 )
+# Hosts like Render sit in front of the app and handle HTTPS. Trust their forwarded headers so
+# links (e.g. Paystack's return URL) use https and the right domain.
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+if os.environ.get("PUBLIC_URL", "").startswith("https://") or os.environ.get("RENDER"):
+    app.config["SESSION_COOKIE_SECURE"] = True
 
 PAYSTACK_SECRET_KEY = os.environ.get("PAYSTACK_SECRET_KEY", "")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
